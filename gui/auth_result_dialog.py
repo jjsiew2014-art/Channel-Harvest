@@ -201,6 +201,14 @@ class AuthResultDialog(QDialog):
             self.select_cookie_btn.clicked.connect(self._on_select_cookie_file_clicked)
             btn_row.addWidget(self.select_cookie_btn)
 
+            from core.os_compat import is_macos, open_macos_privacy_settings
+            if is_macos():
+                self.privacy_settings_btn = QPushButton("Privacy Settings...")
+                self.privacy_settings_btn.setObjectName("compactButton")
+                self.privacy_settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                self.privacy_settings_btn.clicked.connect(lambda: open_macos_privacy_settings("Privacy_AllFiles"))
+                btn_row.addWidget(self.privacy_settings_btn)
+
         btn_row.addStretch()
 
         close_btn = QPushButton(tr("auth_dialog_close_btn"))

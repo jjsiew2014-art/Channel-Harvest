@@ -14,13 +14,14 @@ from pathlib import Path
 from typing import Optional, Tuple
 
 
+from core.os_compat import executable_name, get_extra_binary_search_dirs, subprocess_no_window_kwargs
 from core.paths import get_bundled_executable
 
 
 class FFmpegChecker:
     """
     Detects FFmpeg and FFprobe across locally bundled runtime folders,
-    system PATH, or WinGet directories.
+    system PATH, or OS-specific installation directories (WinGet / Homebrew).
     """
 
     _cached_result: Optional[Tuple[bool, Optional[str], str, str]] = None
@@ -30,9 +31,9 @@ class FFmpegChecker:
         """
         Detects FFmpeg availability.
         Priority:
-        1. Bundled runtime directory (runtime/ffmpeg.exe or AppData runtime)
+        1. Bundled runtime directory (runtime/ffmpeg[.exe] or user runtime)
         2. System PATH
-        3. Known common Windows installation locations
+        3. Known common OS installation locations (WinGet / Program Files / Homebrew)
 
         Returns:
             Tuple of:
@@ -41,31 +42,24 @@ class FFmpegChecker:
         if cls._cached_result is not None and not force_refresh:
             return cls._cached_result
 
+        ffmpeg_exe = executable_name("ffmpeg")
+
         # 1. Check bundled executable first (Priority 1)
-        bundled_ffmpeg = get_bundled_executable("ffmpeg.exe")
+        bundled_ffmpeg = get_bundled_executable(ffmpeg_exe)
         ffmpeg_bin = str(bundled_ffmpeg) if bundled_ffmpeg else None
 
         # 2. Check system PATH (Priority 2)
         if not ffmpeg_bin:
-            ffmpeg_bin = shutil.which("ffmpeg")
+            ffmpeg_bin = shutil.which(ffmpeg_exe) or shutil.which("ffmpeg")
 
-        # 3. Check known common Windows locations if not directly in PATH
+        # 3. Check known common OS locations if not directly in PATH
         if not ffmpeg_bin:
-            candidates = []
-            local_app_data = os.environ.get("LOCALAPPDATA")
-            if local_app_data:
-                winget_pkg = Path(local_app_data) / "Microsoft" / "WinGet" / "Packages"
-                if winget_pkg.exists():
-                    candidates.extend(winget_pkg.glob("**/ffmpeg.exe"))
-
-            program_files = os.environ.get("ProgramFiles")
-            if program_files:
-                candidates.append(Path(program_files) / "ffmpeg" / "bin" / "ffmpeg.exe")
+            candidates = [d / ffmpeg_exe for d in get_extra_binary_search_dirs("ffmpeg")]
 
             # Check legacy relative directories
             script_dir = Path(__file__).resolve().parent.parent
-            candidates.append(script_dir / "bin" / "ffmpeg.exe")
-            candidates.append(script_dir / "resources" / "bin" / "ffmpeg.exe")
+            candidates.append(script_dir / "bin" / ffmpeg_exe)
+            candidates.append(script_dir / "resources" / "bin" / ffmpeg_exe)
 
             for c in candidates:
                 if c.exists() and os.access(str(c), os.X_OK):
@@ -86,13 +80,6 @@ class FFmpegChecker:
         # 3. Retrieve version information
         version_str = "Unknown"
         try:
-            startupinfo = None
-            if os.name == "nt":
-                # Hide console window popup on Windows
-                startupinfo = subprocess.STARTUPINFO()
-                startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-                startupinfo.wShowWindow = 0
-
             proc = subprocess.run(
                 [ffmpeg_bin, "-version"],
                 capture_output=True,
@@ -100,7 +87,7 @@ class FFmpegChecker:
                 encoding="utf-8",
                 errors="replace",
                 timeout=5,
-                startupinfo=startupinfo,
+                **subprocess_no_window_kwargs(),
             )
             if proc.returncode == 0 and proc.stdout:
                 first_line = proc.stdout.splitlines()[0]

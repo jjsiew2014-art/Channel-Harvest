@@ -62,12 +62,17 @@ class ToggleSwitch(QAbstractButton):
         r = h / 2.0
 
         is_dark = ThemeManager.is_dark()
-
-        # Track background color
-        if self.isChecked():
-            track_color = QColor("#2563eb") if is_dark else QColor("#0066cc")
+        from core.os_compat import is_macos
+        if is_macos():
+            from gui.design_tokens import get_tokens
+            c = get_tokens(is_dark).colors
+            track_color = QColor(c.accent if self.isChecked() else c.toggle_off_bg)
         else:
-            track_color = QColor("#374151") if is_dark else QColor("#cbd5e1")
+            # Track background color
+            if self.isChecked():
+                track_color = QColor("#2563eb") if is_dark else QColor("#0066cc")
+            else:
+                track_color = QColor("#374151") if is_dark else QColor("#cbd5e1")
 
         p.setBrush(QBrush(track_color))
         p.setPen(Qt.PenStyle.NoPen)

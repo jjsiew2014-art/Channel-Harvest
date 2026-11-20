@@ -31,6 +31,7 @@ class SingleInstanceManager(QObject):
         self.key = key or f"ChannelHarvest_SingleInstance_{user_name}"
         self.server: Optional[QLocalServer] = None
         self._mutex_handle = None
+        self._lock_file = None
 
     def is_already_running(self) -> bool:
         """
@@ -62,6 +63,37 @@ class SingleInstanceManager(QObject):
                 ERROR_ALREADY_EXISTS = 183
                 if last_error == ERROR_ALREADY_EXISTS:
                     # Mutex is already held by another process; retry socket connection briefly
+                    import time
+                    for _ in range(5):
+                        sock = QLocalSocket()
+                        sock.connectToServer(self.key)
+                        if sock.waitForConnected(300):
+                            try:
+                                sock.write(b"ACTIVATE\n")
+                                sock.waitForBytesWritten(300)
+                            except Exception:
+                                pass
+                            sock.disconnectFromServer()
+                            break
+                        time.sleep(0.1)
+                    return True
+            except Exception:
+                pass
+        else:
+            # 2b. POSIX advisory file lock (macOS / Linux) to prevent simultaneous launch races
+            try:
+                import fcntl
+                import tempfile
+                from pathlib import Path
+
+                safe_key = "".join(c if c.isalnum() or c in ("_", "-") else "_" for c in self.key)
+                lock_path = Path(tempfile.gettempdir()) / f"{safe_key}.lock"
+                lock_fh = open(lock_path, "a+", encoding="utf-8")
+                try:
+                    fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self._lock_file = lock_fh
+                except OSError:
+                    lock_fh.close()
                     import time
                     for _ in range(5):
                         sock = QLocalSocket()
@@ -118,3 +150,15 @@ class SingleInstanceManager(QObject):
             except Exception:
                 pass
             self._mutex_handle = None
+
+        if self._lock_file is not None:
+            try:
+                import fcntl
+                fcntl.flock(self._lock_file.fileno(), fcntl.LOCK_UN)
+            except Exception:
+                pass
+            try:
+                self._lock_file.close()
+            except Exception:
+                pass
+            self._lock_file = None

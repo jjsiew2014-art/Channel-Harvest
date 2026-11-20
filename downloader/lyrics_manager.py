@@ -25,6 +25,7 @@ except ImportError:
 
 from core.models import VideoItem, DownloadSettings
 from core.paths import resolve_media_filename, get_bundled_executable
+from core.version import __version__
 
 
 class LyricsManager:
@@ -35,7 +36,7 @@ class LyricsManager:
     LRCLIB_URL = "https://lrclib.net/api/search"
     LRCLIB_GET_URL = "https://lrclib.net/api/get"
     DEFAULT_HEADERS = {
-        "User-Agent": "ChannelHarvest/1.4.2 (https://github.com/channel-harvest)",
+        "User-Agent": f"ChannelHarvest/{__version__} (https://github.com/channel-harvest)",
     }
 
     KNOWN_ALIASES = [

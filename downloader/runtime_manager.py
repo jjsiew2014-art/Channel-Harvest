@@ -35,10 +35,19 @@ from typing import Dict, List, Optional, Tuple, Any
 
 from PySide6.QtCore import QThread, Signal, QObject
 
+from core.os_compat import (
+    executable_name,
+    get_deno_release_asset_name,
+    is_apple_silicon,
+    is_macos,
+    prepare_downloaded_executable,
+    subprocess_no_window_kwargs,
+)
 from core.paths import (
     get_runtime_dir,
     get_user_runtime_dir,
     get_bundled_executable,
+    get_ytdlp_binary_path,
     get_deno_executable,
     get_app_data_dir,
     get_logs_dir,
@@ -119,10 +128,14 @@ class RuntimeManager:
 
     DENO_GITHUB_API = "https://api.github.com/repos/denoland/deno/releases/latest"
     DENO_WIN_ASSET_NAME = "deno-x86_64-pc-windows-msvc.zip"
+    DENO_MAC_ARM64_ASSET_NAME = "deno-aarch64-apple-darwin.zip"
 
     FFMPEG_GYAN_VERSION_URL = "https://www.gyan.dev/ffmpeg/builds/release-version"
     FFMPEG_GYAN_DOWNLOAD_URL = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
     FFMPEG_BTBN_GITHUB_API = "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest"
+    FFMPEG_MAC_ARM64_INFO_URL = "https://ffmpeg.martin-riedl.de/info/ffmpeg/macos/arm64/release"
+    FFMPEG_MAC_ARM64_DOWNLOAD_URL = "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.zip"
+    FFPROBE_MAC_ARM64_DOWNLOAD_URL = "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffprobe.zip"
 
     # Cache file location in %APPDATA%/ChannelHarvest/runtime_cache.json
     _CACHE_FILE_NAME = "runtime_cache.json"
@@ -325,9 +338,9 @@ class RuntimeManager:
             results: Dict[str, ComponentInfo] = {}
 
             def _detect_ytdlp() -> ComponentInfo:
-                ytdlp_bin = get_bundled_executable("yt-dlp.exe")
+                ytdlp_bin = get_ytdlp_binary_path()
                 build_type = "Unknown"
-                arch_type = "x86_64"
+                arch_type = "arm64" if is_apple_silicon() else "x86_64"
                 curl_cffi_status = "Unavailable"
                 curl_cffi_version = ""
                 impersonation_status = "Unavailable"
@@ -621,31 +634,44 @@ class RuntimeManager:
             elif key == cls.KEY_FFMPEG:
                 latest_v = ""
                 err = ""
-                # Try Gyan.dev release-version endpoint
-                try:
-                    req = urllib.request.Request(cls.FFMPEG_GYAN_VERSION_URL, headers=headers)
-                    with urllib.request.urlopen(req, timeout=timeout) as resp:
-                        if resp.status == 200:
-                            txt = resp.read().decode("utf-8").strip()
-                            m = re.search(r"(\d+\.\d+(?:\.\d+)?)", txt)
-                            if m:
-                                latest_v = m.group(1)
-                except Exception as gyan_err:
-                    _log_runtime(f"[FFMPEG] Gyan version check failed: {gyan_err}")
-
-                # Fallback to BtbN GitHub Releases
-                if not latest_v:
+                if is_macos():
                     try:
-                        req = urllib.request.Request(cls.FFMPEG_BTBN_GITHUB_API, headers=headers)
+                        req = urllib.request.Request(cls.FFMPEG_MAC_ARM64_INFO_URL, headers=headers)
                         with urllib.request.urlopen(req, timeout=timeout) as resp:
                             if resp.status == 200:
                                 data = json.loads(resp.read().decode("utf-8"))
-                                tag = str(data.get("tag_name", ""))
-                                m = re.search(r"(\d+\.\d+(?:\.\d+)?)", tag)
+                                ver_raw = str(data.get("version", ""))
+                                m = re.search(r"(\d+\.\d+(?:\.\d+)?)", ver_raw)
                                 if m:
                                     latest_v = m.group(1)
-                    except Exception as btbn_err:
-                        err = f"Could not check FFmpeg updates: {btbn_err}"
+                    except Exception as mac_ff_err:
+                        err = f"Could not check macOS FFmpeg updates: {mac_ff_err}"
+                else:
+                    # Try Gyan.dev release-version endpoint
+                    try:
+                        req = urllib.request.Request(cls.FFMPEG_GYAN_VERSION_URL, headers=headers)
+                        with urllib.request.urlopen(req, timeout=timeout) as resp:
+                            if resp.status == 200:
+                                txt = resp.read().decode("utf-8").strip()
+                                m = re.search(r"(\d+\.\d+(?:\.\d+)?)", txt)
+                                if m:
+                                    latest_v = m.group(1)
+                    except Exception as gyan_err:
+                        _log_runtime(f"[FFMPEG] Gyan version check failed: {gyan_err}")
+
+                    # Fallback to BtbN GitHub Releases
+                    if not latest_v:
+                        try:
+                            req = urllib.request.Request(cls.FFMPEG_BTBN_GITHUB_API, headers=headers)
+                            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                                if resp.status == 200:
+                                    data = json.loads(resp.read().decode("utf-8"))
+                                    tag = str(data.get("tag_name", ""))
+                                    m = re.search(r"(\d+\.\d+(?:\.\d+)?)", tag)
+                                    if m:
+                                        latest_v = m.group(1)
+                        except Exception as btbn_err:
+                            err = f"Could not check FFmpeg updates: {btbn_err}"
 
                 if latest_v:
                     info.latest_version = latest_v
@@ -831,8 +857,10 @@ class RuntimeManager:
 
     @classmethod
     def _install_deno_update(cls) -> Tuple[bool, str, str]:
-        """Downloads official Deno zip, verifies deno.exe --version, and atomically replaces it."""
+        """Downloads official Deno zip, verifies deno --version, and atomically replaces it."""
         headers = {"User-Agent": "ChannelHarvest-Downloader/1.0"}
+        deno_asset_name = get_deno_release_asset_name()
+        deno_bin_name = executable_name("deno")
 
         # 1. Fetch latest release info to get asset download URL
         try:
@@ -843,13 +871,13 @@ class RuntimeManager:
             asset_url = None
             tag_name = str(data.get("tag_name", "")).lstrip("v")
             for asset in data.get("assets", []):
-                if asset.get("name") == cls.DENO_WIN_ASSET_NAME:
+                if asset.get("name") == deno_asset_name:
                     asset_url = asset.get("browser_download_url")
                     break
 
             if not asset_url:
                 # Direct fallback URL
-                asset_url = f"https://github.com/denoland/deno/releases/download/v{tag_name}/{cls.DENO_WIN_ASSET_NAME}"
+                asset_url = f"https://github.com/denoland/deno/releases/download/v{tag_name}/{deno_asset_name}"
 
         except Exception as e:
             _log_runtime(f"[DENO] Failed to query release assets: {e}")
@@ -861,9 +889,9 @@ class RuntimeManager:
         target_dir.mkdir(parents=True, exist_ok=True)
 
         temp_zip = target_dir / "temp_deno.zip"
-        temp_exe = target_dir / "deno.exe.new"
-        final_exe = target_dir / "deno.exe"
-        old_backup = target_dir / "deno.exe.old"
+        temp_exe = target_dir / f"{deno_bin_name}.new"
+        final_exe = target_dir / deno_bin_name
+        old_backup = target_dir / f"{deno_bin_name}.old"
 
         try:
             # Download zip
@@ -873,18 +901,19 @@ class RuntimeManager:
                 with open(temp_zip, "wb") as f:
                     shutil.copyfileobj(resp, f)
 
-            # Unpack deno.exe
+            # Unpack deno binary
             with zipfile.ZipFile(temp_zip, "r") as zf:
-                if "deno.exe" not in zf.namelist():
+                member_name = next((n for n in zf.namelist() if n == deno_bin_name or n.endswith(f"/{deno_bin_name}")), None)
+                if not member_name:
                     temp_zip.unlink(missing_ok=True)
-                    return False, "", "Downloaded zip did not contain deno.exe"
-                with zf.open("deno.exe") as src, open(temp_exe, "wb") as dst:
+                    return False, "", f"Downloaded zip did not contain {deno_bin_name}"
+                with zf.open(member_name) as src, open(temp_exe, "wb") as dst:
                     shutil.copyfileobj(src, dst)
 
             temp_zip.unlink(missing_ok=True)
+            prepare_downloaded_executable(temp_exe)
 
             # Verify the new binary executes
-            creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if sys.platform == "win32" else 0
             test_proc = subprocess.run(
                 [str(temp_exe), "--version"],
                 capture_output=True,
@@ -892,7 +921,7 @@ class RuntimeManager:
                 encoding="utf-8",
                 errors="replace",
                 timeout=10,
-                creationflags=creation_flags,
+                **subprocess_no_window_kwargs(),
             )
 
             if test_proc.returncode != 0 or not test_proc.stdout.strip():
@@ -936,53 +965,88 @@ class RuntimeManager:
 
     @classmethod
     def _install_ffmpeg_update(cls) -> Tuple[bool, str, str]:
-        """Downloads official FFmpeg release essentials, verifies ffmpeg.exe -version, and atomically replaces it."""
+        """Downloads official FFmpeg build for the active OS, verifies -version, and atomically replaces it."""
         headers = {"User-Agent": "ChannelHarvest-Downloader/1.0"}
+        ffmpeg_bin_name = executable_name("ffmpeg")
+        ffprobe_bin_name = executable_name("ffprobe")
 
         runtime_dir = get_runtime_dir()
         target_dir = runtime_dir if _is_dir_writable(runtime_dir) else get_user_runtime_dir()
         target_dir.mkdir(parents=True, exist_ok=True)
 
         temp_zip = target_dir / "temp_ffmpeg.zip"
-        temp_ffmpeg = target_dir / "ffmpeg.exe.new"
-        temp_ffprobe = target_dir / "ffprobe.exe.new"
-        final_ffmpeg = target_dir / "ffmpeg.exe"
-        final_ffprobe = target_dir / "ffprobe.exe"
-        old_ffmpeg_backup = target_dir / "ffmpeg.exe.old"
-        old_ffprobe_backup = target_dir / "ffprobe.exe.old"
+        temp_probe_zip = target_dir / "temp_ffprobe.zip"
+        temp_ffmpeg = target_dir / f"{ffmpeg_bin_name}.new"
+        temp_ffprobe = target_dir / f"{ffprobe_bin_name}.new"
+        final_ffmpeg = target_dir / ffmpeg_bin_name
+        final_ffprobe = target_dir / ffprobe_bin_name
+        old_ffmpeg_backup = target_dir / f"{ffmpeg_bin_name}.old"
+        old_ffprobe_backup = target_dir / f"{ffprobe_bin_name}.old"
 
         try:
-            _log_runtime(f"[FFMPEG] Downloading {cls.FFMPEG_GYAN_DOWNLOAD_URL} to {temp_zip}...")
-            dl_req = urllib.request.Request(cls.FFMPEG_GYAN_DOWNLOAD_URL, headers=headers)
-            with urllib.request.urlopen(dl_req, timeout=300) as resp:
-                with open(temp_zip, "wb") as f:
+            if is_macos():
+                _log_runtime(f"[FFMPEG] Downloading macOS arm64 {cls.FFMPEG_MAC_ARM64_DOWNLOAD_URL}...")
+                dl_req = urllib.request.Request(cls.FFMPEG_MAC_ARM64_DOWNLOAD_URL, headers=headers)
+                with urllib.request.urlopen(dl_req, timeout=300) as resp, open(temp_zip, "wb") as f:
                     shutil.copyfileobj(resp, f)
 
-            # Unpack ffmpeg.exe and ffprobe.exe
-            with zipfile.ZipFile(temp_zip, "r") as zf:
-                ffmpeg_member = None
-                ffprobe_member = None
-                for name in zf.namelist():
-                    if name.endswith("bin/ffmpeg.exe") or name.endswith("/ffmpeg.exe") or name == "ffmpeg.exe":
-                        ffmpeg_member = name
-                    elif name.endswith("bin/ffprobe.exe") or name.endswith("/ffprobe.exe") or name == "ffprobe.exe":
-                        ffprobe_member = name
+                with zipfile.ZipFile(temp_zip, "r") as zf:
+                    ffmpeg_member = next((n for n in zf.namelist() if n == "ffmpeg" or n.endswith("/ffmpeg")), None)
+                    if not ffmpeg_member:
+                        temp_zip.unlink(missing_ok=True)
+                        return False, "", "Downloaded macOS archive did not contain ffmpeg"
+                    with zf.open(ffmpeg_member) as src, open(temp_ffmpeg, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+                temp_zip.unlink(missing_ok=True)
 
-                if not ffmpeg_member:
-                    temp_zip.unlink(missing_ok=True)
-                    return False, "", "Downloaded archive did not contain ffmpeg.exe"
+                try:
+                    probe_req = urllib.request.Request(cls.FFPROBE_MAC_ARM64_DOWNLOAD_URL, headers=headers)
+                    with urllib.request.urlopen(probe_req, timeout=300) as resp, open(temp_probe_zip, "wb") as f:
+                        shutil.copyfileobj(resp, f)
+                    with zipfile.ZipFile(temp_probe_zip, "r") as zf:
+                        probe_member = next((n for n in zf.namelist() if n == "ffprobe" or n.endswith("/ffprobe")), None)
+                        if probe_member:
+                            with zf.open(probe_member) as src, open(temp_ffprobe, "wb") as dst:
+                                shutil.copyfileobj(src, dst)
+                    temp_probe_zip.unlink(missing_ok=True)
+                except Exception as probe_err:
+                    _log_runtime(f"[FFMPEG] Optional macOS ffprobe download failed ({probe_err}), continuing with ffmpeg.")
+                    temp_probe_zip.unlink(missing_ok=True)
+            else:
+                _log_runtime(f"[FFMPEG] Downloading {cls.FFMPEG_GYAN_DOWNLOAD_URL} to {temp_zip}...")
+                dl_req = urllib.request.Request(cls.FFMPEG_GYAN_DOWNLOAD_URL, headers=headers)
+                with urllib.request.urlopen(dl_req, timeout=300) as resp:
+                    with open(temp_zip, "wb") as f:
+                        shutil.copyfileobj(resp, f)
 
-                with zf.open(ffmpeg_member) as src, open(temp_ffmpeg, "wb") as dst:
-                    shutil.copyfileobj(src, dst)
+                # Unpack ffmpeg.exe and ffprobe.exe
+                with zipfile.ZipFile(temp_zip, "r") as zf:
+                    ffmpeg_member = None
+                    ffprobe_member = None
+                    for name in zf.namelist():
+                        if name.endswith("bin/ffmpeg.exe") or name.endswith("/ffmpeg.exe") or name == "ffmpeg.exe":
+                            ffmpeg_member = name
+                        elif name.endswith("bin/ffprobe.exe") or name.endswith("/ffprobe.exe") or name == "ffprobe.exe":
+                            ffprobe_member = name
 
-                if ffprobe_member:
-                    with zf.open(ffprobe_member) as src, open(temp_ffprobe, "wb") as dst:
+                    if not ffmpeg_member:
+                        temp_zip.unlink(missing_ok=True)
+                        return False, "", "Downloaded archive did not contain ffmpeg.exe"
+
+                    with zf.open(ffmpeg_member) as src, open(temp_ffmpeg, "wb") as dst:
                         shutil.copyfileobj(src, dst)
 
-            temp_zip.unlink(missing_ok=True)
+                    if ffprobe_member:
+                        with zf.open(ffprobe_member) as src, open(temp_ffprobe, "wb") as dst:
+                            shutil.copyfileobj(src, dst)
 
-            # Verify the new ffmpeg.exe runs
-            creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if sys.platform == "win32" else 0
+                temp_zip.unlink(missing_ok=True)
+
+            prepare_downloaded_executable(temp_ffmpeg)
+            if temp_ffprobe.exists():
+                prepare_downloaded_executable(temp_ffprobe)
+
+            # Verify the new ffmpeg runs
             test_proc = subprocess.run(
                 [str(temp_ffmpeg), "-version"],
                 capture_output=True,
@@ -990,7 +1054,7 @@ class RuntimeManager:
                 encoding="utf-8",
                 errors="replace",
                 timeout=10,
-                creationflags=creation_flags,
+                **subprocess_no_window_kwargs(),
             )
 
             if test_proc.returncode != 0 or not test_proc.stdout.strip():
@@ -1035,6 +1099,7 @@ class RuntimeManager:
         except Exception as e:
             _log_runtime(f"[FFMPEG EXCEPTION] {e}")
             temp_zip.unlink(missing_ok=True)
+            temp_probe_zip.unlink(missing_ok=True)
             temp_ffmpeg.unlink(missing_ok=True)
             temp_ffprobe.unlink(missing_ok=True)
             if old_ffmpeg_backup.exists() and not final_ffmpeg.exists():

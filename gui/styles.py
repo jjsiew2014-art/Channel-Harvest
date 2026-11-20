@@ -2017,15 +2017,13 @@ QMenu::separator {
 
 
 def get_font_family(lang: Optional[str] = None) -> str:
-    """Returns the typography font stack based on the active application language or specified lang code."""
+    """Returns the typography font stack based on the active OS and application language."""
     try:
         from core.i18n import I18nManager
+        from core.os_compat import get_ui_font_stack
         if lang is None:
             lang = I18nManager.get_language()
-        if lang == I18nManager.LANG_ZH_TW:
-            return '"Microsoft JhengHei UI", "Microsoft JhengHei", "Noto Sans TC", "Segoe UI", "Segoe UI Variable", -apple-system, BlinkMacSystemFont, Roboto, sans-serif'
-        if lang == I18nManager.LANG_ZH:
-            return '"Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", "Segoe UI Variable", -apple-system, BlinkMacSystemFont, Roboto, sans-serif'
+        return get_ui_font_stack(lang)
     except Exception:
         pass
     return '"Segoe UI", "Segoe UI Variable", -apple-system, BlinkMacSystemFont, Roboto, sans-serif'
@@ -2034,13 +2032,31 @@ def get_font_family(lang: Optional[str] = None) -> str:
 def get_theme_stylesheet(effective_theme: str) -> str:
     """Returns the compiled stylesheet for the specified effective theme (Light or Dark)."""
     font_stack = get_font_family()
-    if effective_theme == ThemeMode.DARK:
+    from core.os_compat import get_monospace_font_css, is_macos
+
+    mono_css = get_monospace_font_css()
+    is_dark = (effective_theme == ThemeMode.DARK)
+
+    if is_macos():
+        from gui.design_tokens import compile_macos_stylesheet
+
+        arrow_path = _arrow_down_dark_path if is_dark else _arrow_down_light_path
+        return compile_macos_stylesheet(
+            is_dark=is_dark,
+            font_stack=font_stack,
+            mono_css=mono_css,
+            arrow_down_path=arrow_path,
+            checkmark_path=_checkmark_path,
+        )
+
+    if is_dark:
         return (
             _DARK_BASE
             .replace("__FONT_FAMILY__", font_stack)
             .replace("__ARROW_DOWN_PATH__", _arrow_down_dark_path)
             .replace("__CHECKMARK_PATH__", _checkmark_path)
         )
+
     return (
         _LIGHT_BASE
         .replace("__FONT_FAMILY__", font_stack)
@@ -2061,6 +2077,8 @@ class ThemeManager:
     _current_preference: str = ThemeMode.SYSTEM
     _effective_theme: str = ThemeMode.LIGHT
     _listeners: List[Callable[[str, bool], None]] = []
+    _system_hook_installed: bool = False
+    _applying_theme: bool = False
 
     @classmethod
     def current_preference(cls) -> str:
@@ -2081,10 +2099,33 @@ class ThemeManager:
     def resolve_effective_theme(cls, preference: str) -> str:
         """Resolves preference into either 'Light' or 'Dark'."""
         if preference == ThemeMode.SYSTEM:
+            from core.os_compat import detect_macos_theme, is_macos
+            if is_macos():
+                return detect_macos_theme()
             return detect_windows_theme()
         if preference == ThemeMode.DARK:
             return ThemeMode.DARK
         return ThemeMode.LIGHT
+
+    @classmethod
+    def _ensure_system_appearance_hook(cls) -> None:
+        """Connects Qt colorSchemeChanged once so System theme updates live on macOS/Windows."""
+        if cls._system_hook_installed:
+            return
+        try:
+            hints = QGuiApplication.styleHints()
+            if hints and hasattr(hints, "colorSchemeChanged"):
+                hints.colorSchemeChanged.connect(cls._on_system_color_scheme_changed)
+                cls._system_hook_installed = True
+        except Exception:
+            pass
+
+    @classmethod
+    def _on_system_color_scheme_changed(cls, _scheme=None) -> None:
+        if cls._applying_theme:
+            return
+        if cls._current_preference == ThemeMode.SYSTEM:
+            cls.apply_theme(ThemeMode.SYSTEM)
 
     @classmethod
     def register_listener(cls, callback: Callable[[str, bool], None]) -> None:
@@ -2111,39 +2152,45 @@ class ThemeManager:
         Returns:
             The resolved effective theme string ('Light' or 'Dark').
         """
-        cls._current_preference = preference
-        effective = cls.resolve_effective_theme(preference)
-        cls._effective_theme = effective
-        is_dark = (effective == ThemeMode.DARK)
+        cls._applying_theme = True
+        try:
+            cls._current_preference = preference
+            qapp = app or QApplication.instance()
+            if qapp:
+                cls._ensure_system_appearance_hook()
+                from core.os_compat import apply_macos_appearance, is_macos
+                if is_macos():
+                    apply_macos_appearance(preference)
 
-        qapp = app or QApplication.instance()
-        if qapp:
-            stylesheet = get_theme_stylesheet(effective)
-            qapp.setStyleSheet(stylesheet)
-            from PySide6.QtGui import QFont
-            try:
-                from core.i18n import I18nManager
-                if I18nManager.is_traditional_chinese():
-                    font_family = "Microsoft JhengHei UI"
-                elif I18nManager.is_simplified_chinese():
-                    font_family = "Noto Sans SC"
-                else:
-                    font_family = "Segoe UI"
-                base_font = QFont(font_family, 9)
-                if base_font.pointSize() <= 0:
-                    base_font.setPointSize(9)
-                qapp.setFont(base_font)
-            except Exception:
-                pass
+            effective = cls.resolve_effective_theme(preference)
+            cls._effective_theme = effective
+            is_dark = (effective == ThemeMode.DARK)
 
-        # Notify registered listeners
-        for listener in list(cls._listeners):
-            try:
-                listener(effective, is_dark)
-            except Exception:
-                pass
+            if qapp:
+                stylesheet = get_theme_stylesheet(effective)
+                qapp.setStyleSheet(stylesheet)
+                from PySide6.QtGui import QFont
+                try:
+                    from core.i18n import I18nManager
+                    from core.os_compat import get_ui_base_font_spec
+                    font_family, pt_size = get_ui_base_font_spec(I18nManager.get_language())
+                    base_font = QFont(font_family, pt_size)
+                    if base_font.pointSize() <= 0:
+                        base_font.setPointSize(pt_size)
+                    qapp.setFont(base_font)
+                except Exception:
+                    pass
 
-        return effective
+            # Notify registered listeners
+            for listener in list(cls._listeners):
+                try:
+                    listener(effective, is_dark)
+                except Exception:
+                    pass
+
+            return effective
+        finally:
+            cls._applying_theme = False
 
 
 # Automatically listen for language changes to swap font family seamlessly

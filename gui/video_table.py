@@ -10,7 +10,7 @@ Video list table widget for displaying channel videos with:
 - Right-click context menu (Copy Title, Copy URL, Copy ID, Open in Browser)
 """
 
-from typing import List, Optional
+from typing import List, Optional, Any
 from PySide6.QtCore import Qt, Signal, QUrl, QPoint
 from PySide6.QtGui import QColor, QFont, QAction, QGuiApplication, QDesktopServices
 from PySide6.QtWidgets import (
@@ -94,50 +94,67 @@ class VideoTableWidget(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
 
-        # 1. Unified High-Efficiency Action Toolbar (Single Horizontal Row)
-        toolbar = QHBoxLayout()
-        toolbar.setContentsMargins(2, 0, 2, 2)
-        toolbar.setSpacing(8)
+        from core.os_compat import is_macos
+        self._is_mac = is_macos()
+
+        # 1. Unified High-Efficiency Action Toolbar (Responsive on narrow macOS panes)
+        from PySide6.QtWidgets import QSizePolicy
+        toolbar_wrapper = QVBoxLayout()
+        toolbar_wrapper.setContentsMargins(2, 0, 2, 2)
+        toolbar_wrapper.setSpacing(6)
+
+        self._toolbar_top_row = QHBoxLayout()
+        self._toolbar_top_row.setContentsMargins(0, 0, 0, 0)
+        self._toolbar_top_row.setSpacing(8)
+
+        self._toolbar_bottom_row = QHBoxLayout()
+        self._toolbar_bottom_row.setContentsMargins(0, 0, 0, 0)
+        self._toolbar_bottom_row.setSpacing(6)
 
         # Counter: "0 videos found • 0 selected"
         self.found_label = QLabel("0 media found")
         self.found_label.setStyleSheet("font-size: 13px; font-weight: 600;")
-        toolbar.addWidget(self.found_label)
+        self.found_label.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self._toolbar_top_row.addWidget(self.found_label)
 
-        sep_dot = QLabel("•")
-        sep_dot.setStyleSheet("color: #64748b; font-size: 12px; font-weight: bold;")
-        toolbar.addWidget(sep_dot)
+        self._sep_dot = QLabel("•")
+        self._sep_dot.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self._toolbar_top_row.addWidget(self._sep_dot)
 
         self.selected_label = QLabel("0 selected")
-        self.selected_label.setStyleSheet("font-size: 13px; font-weight: 600; color: #0284c7;")
-        toolbar.addWidget(self.selected_label)
+        self.selected_label.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self._toolbar_top_row.addWidget(self.selected_label)
 
-        toolbar.addSpacing(10)
+        self._toolbar_top_row.addSpacing(8)
 
         # Action Buttons
+        btn_obj_name = "tableActionButton" if self._is_mac else "secondaryButton"
+        btn_min_h = 26 if self._is_mac else 28
+
         self.select_all_btn = QPushButton("Select All")
-        self.select_all_btn.setObjectName("secondaryButton")
-        self.select_all_btn.setMinimumHeight(28)
-        self.select_all_btn.setStyleSheet("font-size: 12px; padding: 3px 10px;")
+        self.select_all_btn.setObjectName(btn_obj_name)
+        self.select_all_btn.setMinimumHeight(btn_min_h)
+        self.select_all_btn.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        if not self._is_mac:
+            self.select_all_btn.setStyleSheet("font-size: 12px; padding: 3px 10px;")
         self.select_all_btn.clicked.connect(lambda: self.select_all(True))
-        toolbar.addWidget(self.select_all_btn)
 
         self.deselect_btn = QPushButton("Deselect All")
-        self.deselect_btn.setObjectName("secondaryButton")
-        self.deselect_btn.setMinimumHeight(28)
-        self.deselect_btn.setStyleSheet("font-size: 12px; padding: 3px 10px;")
+        self.deselect_btn.setObjectName(btn_obj_name)
+        self.deselect_btn.setMinimumHeight(btn_min_h)
+        self.deselect_btn.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        if not self._is_mac:
+            self.deselect_btn.setStyleSheet("font-size: 12px; padding: 3px 10px;")
         self.deselect_btn.clicked.connect(lambda: self.select_all(False))
-        toolbar.addWidget(self.deselect_btn)
 
         self.clear_btn = QPushButton("Clear List")
-        self.clear_btn.setObjectName("secondaryButton")
-        self.clear_btn.setMinimumHeight(28)
-        self.clear_btn.setStyleSheet("font-size: 12px; padding: 3px 10px;")
+        self.clear_btn.setObjectName(btn_obj_name)
+        self.clear_btn.setMinimumHeight(btn_min_h)
+        self.clear_btn.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        if not self._is_mac:
+            self.clear_btn.setStyleSheet("font-size: 12px; padding: 3px 10px;")
         self.clear_btn.setToolTip("Clear all videos from the table")
         self.clear_btn.clicked.connect(self.clear_table)
-        toolbar.addWidget(self.clear_btn)
-
-        toolbar.addStretch(1)
 
         # Real-time search filter field on the right
         self.search_input = QLineEdit()
@@ -145,11 +162,29 @@ class VideoTableWidget(QWidget):
         self.search_input.setPlaceholderText("🔍 Search videos...")
         self.search_input.setClearButtonEnabled(True)
         self.search_input.setMinimumHeight(28)
-        self.search_input.setMinimumWidth(220)
+        self.search_input.setMinimumWidth(120 if self._is_mac else 220)
+        if self._is_mac:
+            self.search_input.setMaximumWidth(230)
+        self._search_icon_action = None
+        if self._is_mac:
+            from gui.mac_components import get_search_icon
+            from gui.styles import ThemeManager
+            self._search_icon_action = self.search_input.addAction(
+                get_search_icon(ThemeManager.is_dark()),
+                QLineEdit.ActionPosition.LeadingPosition,
+            )
         self.search_input.textChanged.connect(self._on_search_changed)
-        toolbar.addWidget(self.search_input)
 
-        layout.addLayout(toolbar)
+        self._toolbar_compact = False
+        self._toolbar_top_row.addWidget(self.select_all_btn)
+        self._toolbar_top_row.addWidget(self.deselect_btn)
+        self._toolbar_top_row.addWidget(self.clear_btn)
+        self._toolbar_top_row.addStretch(1)
+        self._toolbar_top_row.addWidget(self.search_input)
+
+        toolbar_wrapper.addLayout(self._toolbar_top_row)
+        toolbar_wrapper.addLayout(self._toolbar_bottom_row)
+        layout.addLayout(toolbar_wrapper)
 
         # 2. View Stack: Empty State vs. Table Widget
         self.view_stack = QStackedWidget()
@@ -160,7 +195,17 @@ class VideoTableWidget(QWidget):
         empty_layout = QVBoxLayout(self.empty_widget)
         empty_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
         empty_layout.setSpacing(6)
-        empty_layout.setContentsMargins(20, 16, 20, 16)
+        empty_layout.setContentsMargins(24, 20, 24, 20)
+
+        self.empty_icon_label = None
+        if self._is_mac:
+            from gui.mac_components import get_empty_media_pixmap
+            from gui.styles import ThemeManager
+            self.empty_icon_label = QLabel()
+            self.empty_icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.empty_icon_label.setPixmap(get_empty_media_pixmap(ThemeManager.is_dark()))
+            empty_layout.addWidget(self.empty_icon_label)
+            empty_layout.addSpacing(4)
 
         self.empty_title = QLabel("No media available")
         self.empty_title.setObjectName("emptyStateTitle")
@@ -170,6 +215,7 @@ class VideoTableWidget(QWidget):
         self.empty_subtitle = QLabel("Scan a YouTube channel or playlist to load videos.")
         self.empty_subtitle.setObjectName("emptyStateSubtitle")
         self.empty_subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_subtitle.setWordWrap(True)
         empty_layout.addWidget(self.empty_subtitle)
 
         # Table Widget configuration
@@ -181,7 +227,7 @@ class VideoTableWidget(QWidget):
         self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(34)
+        self.table.verticalHeader().setDefaultSectionSize(36 if self._is_mac else 34)
         self.table.setShowGrid(False)
 
         # Hide developer-level Media ID column by default
@@ -192,26 +238,26 @@ class VideoTableWidget(QWidget):
 
         # Selection Checkbox
         header.setSectionResizeMode(self.COL_SELECT, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(self.COL_SELECT, 36)
+        self.table.setColumnWidth(self.COL_SELECT, 34 if self._is_mac else 36)
 
         # Index (#) - comfortably accommodates up to 4-digit numbers (e.g. 9999)
         header.setSectionResizeMode(self.COL_INDEX, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(self.COL_INDEX, 58)
+        self.table.setColumnWidth(self.COL_INDEX, 48 if self._is_mac else 58)
 
         # Media Title (stretches to fill remaining space)
         header.setSectionResizeMode(self.COL_TITLE, QHeaderView.ResizeMode.Stretch)
 
         # Media Type (Photo / Video / Reel / Unknown)
         header.setSectionResizeMode(self.COL_TYPE, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(self.COL_TYPE, 90)
+        self.table.setColumnWidth(self.COL_TYPE, 92 if self._is_mac else 90)
 
         # Duration
         header.setSectionResizeMode(self.COL_DURATION, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(self.COL_DURATION, 80)
+        self.table.setColumnWidth(self.COL_DURATION, 72 if self._is_mac else 80)
 
         # Subtitle (comfortable width for multi-language tags)
         header.setSectionResizeMode(self.COL_SUBTITLE, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(self.COL_SUBTITLE, 150)
+        self.table.setColumnWidth(self.COL_SUBTITLE, 124 if self._is_mac else 150)
 
         # Media ID (hidden, 0 width)
         header.setSectionResizeMode(self.COL_VIDEO_ID, QHeaderView.ResizeMode.Fixed)
@@ -219,7 +265,7 @@ class VideoTableWidget(QWidget):
 
         # Status
         header.setSectionResizeMode(self.COL_STATUS, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(self.COL_STATUS, 180)
+        self.table.setColumnWidth(self.COL_STATUS, 136 if self._is_mac else 180)
 
         # Flexible minimum height for primary workspace (allows compact startup, expands with window)
         self.table.setMinimumHeight(150)
@@ -238,7 +284,94 @@ class VideoTableWidget(QWidget):
         self.view_stack.setCurrentWidget(self.empty_widget)
 
         layout.addWidget(self.view_stack)
+        self._apply_header_label_styles()
         self.retranslate_ui()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if getattr(self, "_is_mac", False):
+            self._relayout_toolbar(event.size().width())
+
+    def _relayout_toolbar(self, width: int) -> None:
+        """Switches the media toolbar between 1-row and 2-row layout when narrow."""
+        compact = width < 600
+        if compact == getattr(self, "_toolbar_compact", False):
+            return
+        self._toolbar_compact = compact
+        btns = (self.select_all_btn, self.deselect_btn, self.clear_btn)
+        if compact:
+            for btn in btns:
+                self._toolbar_top_row.removeWidget(btn)
+                self._toolbar_bottom_row.addWidget(btn)
+            self._toolbar_bottom_row.addStretch(1)
+        else:
+            # Clear bottom row stretch and move buttons back before stretch+search in top row
+            while self._toolbar_bottom_row.count():
+                item = self._toolbar_bottom_row.takeAt(0)
+                if item.widget():
+                    item.widget().setParent(self)
+            # Rebuild top row order cleanly
+            for btn in btns:
+                self._toolbar_top_row.removeWidget(btn)
+            self._toolbar_top_row.removeWidget(self.search_input)
+            # Remove trailing stretch if present
+            while self._toolbar_top_row.count() > 4:
+                self._toolbar_top_row.takeAt(self._toolbar_top_row.count() - 1)
+            for btn in btns:
+                self._toolbar_top_row.addWidget(btn)
+            self._toolbar_top_row.addStretch(1)
+            self._toolbar_top_row.addWidget(self.search_input)
+
+    def _apply_header_label_styles(self) -> None:
+        if self._is_mac:
+            from gui.design_tokens import get_tokens
+            from gui.styles import ThemeManager
+            c = get_tokens(ThemeManager.is_dark()).colors
+            self._sep_dot.setStyleSheet(f"color: {c.text_tertiary}; font-size: 12px; font-weight: 600;")
+            self.selected_label.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {c.accent};")
+        else:
+            self._sep_dot.setStyleSheet("color: #64748b; font-size: 12px; font-weight: bold;")
+            self.selected_label.setStyleSheet("font-size: 13px; font-weight: 600; color: #0284c7;")
+
+    def update_theme(self) -> None:
+        """Refreshes theme-dependent colors and vector icons in VideoTableWidget."""
+        self._apply_header_label_styles()
+        if not self._is_mac:
+            return
+        from gui.mac_components import get_empty_media_pixmap, get_search_icon
+        from gui.styles import ThemeManager
+        is_dark = ThemeManager.is_dark()
+        if self._search_icon_action is not None:
+            self._search_icon_action.setIcon(get_search_icon(is_dark))
+        if self.empty_icon_label is not None:
+            self.empty_icon_label.setPixmap(get_empty_media_pixmap(is_dark))
+        # Re-apply semantic foreground colors for existing table rows
+        from gui.design_tokens import get_tokens
+        disabled_color = QColor(get_tokens(is_dark).colors.text_tertiary)
+        self.table.blockSignals(True)
+        for row in range(self.table.rowCount()):
+            chk_item = self.table.item(row, self.COL_SELECT)
+            vid_id = chk_item.data(Qt.ItemDataRole.UserRole) if chk_item else None
+            vid = next((v for v in self._videos if v.video_id == vid_id), None)
+            if vid and vid.is_inaccessible:
+                for col in (self.COL_INDEX, self.COL_TITLE, self.COL_TYPE, self.COL_DURATION, self.COL_SUBTITLE, self.COL_STATUS):
+                    it = self.table.item(row, col)
+                    if it:
+                        it.setForeground(disabled_color)
+                continue
+            type_item = self.table.item(row, self.COL_TYPE)
+            if type_item:
+                m_type = type_item.data(Qt.ItemDataRole.UserRole) or type_item.text()
+                self._apply_media_type_styling(type_item, str(m_type))
+            sub_item = self.table.item(row, self.COL_SUBTITLE)
+            if sub_item:
+                raw_sub = sub_item.data(Qt.ItemDataRole.UserRole) or sub_item.text()
+                self._apply_subtitle_styling(sub_item, str(raw_sub))
+            status_item = self.table.item(row, self.COL_STATUS)
+            if status_item:
+                raw_st = status_item.data(Qt.ItemDataRole.UserRole) or status_item.text()
+                self._apply_status_styling(status_item, str(raw_st))
+        self.table.blockSignals(False)
 
     def set_platform(self, platform_id: str) -> None:
         """
@@ -269,10 +402,30 @@ class VideoTableWidget(QWidget):
     @staticmethod
     def _apply_media_type_styling(item: QTableWidgetItem, media_type: str) -> None:
         """Applies clean semantic badges/colors to media types."""
+        from core.os_compat import is_macos
         font = item.font()
         if font.pointSize() <= 0:
-            font.setPointSize(9)
+            font.setPointSize(12 if is_macos() else 9)
         m = (media_type or "").lower()
+        if is_macos():
+            from gui.design_tokens import get_semantic_status_colors
+            from gui.styles import ThemeManager
+            sc = get_semantic_status_colors(ThemeManager.is_dark())
+            if "photo" in m or "image" in m or "图片" in m or "相片" in m or "照片" in m:
+                item.setForeground(QColor(sc["photo"]))
+                font.setWeight(QFont.Weight.DemiBold)
+            elif "reel" in m:
+                item.setForeground(QColor(sc["reel"]))
+                font.setWeight(QFont.Weight.DemiBold)
+            elif "video" in m or "视频" in m or "影片" in m:
+                item.setForeground(QColor(sc["video"]))
+                font.setWeight(QFont.Weight.DemiBold)
+            else:
+                item.setForeground(QColor(sc["default"]))
+                font.setWeight(QFont.Weight.Normal)
+            item.setFont(font)
+            return
+
         if "photo" in m or "image" in m or "图片" in m or "相片" in m or "照片" in m:
             item.setForeground(QColor("#0284c7"))  # Sky blue
             font.setBold(True)
@@ -313,13 +466,13 @@ class VideoTableWidget(QWidget):
         """
         Shows or hides the Subtitle column.
         When hidden (e.g. TikTok), Video Title automatically stretches across the reclaimed horizontal space.
-        When shown (e.g. YouTube), Subtitle column is restored with fixed 150px width.
+        When shown (e.g. YouTube), Subtitle column is restored with fixed width.
         """
         self.table.setColumnHidden(self.COL_SUBTITLE, not visible)
         header = self.table.horizontalHeader()
         if visible:
             header.setSectionResizeMode(self.COL_SUBTITLE, QHeaderView.ResizeMode.Fixed)
-            self.table.setColumnWidth(self.COL_SUBTITLE, 150)
+            self.table.setColumnWidth(self.COL_SUBTITLE, 124 if getattr(self, "_is_mac", False) else 150)
         # Ensure Title column always stretches to fill all available horizontal space
         header.setSectionResizeMode(self.COL_TITLE, QHeaderView.ResizeMode.Stretch)
 
@@ -329,8 +482,14 @@ class VideoTableWidget(QWidget):
         self._videos = list(videos)
         self.table.setRowCount(len(videos))
 
-        mono_font = QFont("Consolas", 10)
-        disabled_color = QColor("#888888")
+        from core.os_compat import get_monospace_font_family, is_macos
+        mono_font = QFont(get_monospace_font_family(), 10)
+        if is_macos():
+            from gui.design_tokens import get_tokens
+            from gui.styles import ThemeManager
+            disabled_color = QColor(get_tokens(ThemeManager.is_dark()).colors.text_tertiary)
+        else:
+            disabled_color = QColor("#888888")
 
         for row, video in enumerate(videos):
             is_inacc = video.is_inaccessible
@@ -871,7 +1030,10 @@ class VideoTableWidget(QWidget):
         self.deselect_btn.setText(tr("deselect_all"))
         self.clear_btn.setText(tr("clear_list"))
         self.clear_btn.setToolTip(tr("clear_list_tooltip"))
-        self.search_input.setPlaceholderText(tr("search_placeholder"))
+        placeholder = tr("search_placeholder")
+        if getattr(self, "_is_mac", False):
+            placeholder = placeholder.replace("🔍 ", "").strip()
+        self.search_input.setPlaceholderText(placeholder)
 
         # Empty state
         self.empty_title.setText(tr("empty_title"))
@@ -925,10 +1087,48 @@ class VideoTableWidget(QWidget):
     @staticmethod
     def _apply_status_styling(item: QTableWidgetItem, status: str) -> None:
         """Applies clean semantic colors to different status states."""
+        from core.os_compat import is_macos
         font = item.font()
         if font.pointSize() <= 0:
-            font.setPointSize(9)
+            font.setPointSize(12 if is_macos() else 9)
         st_lower = (status or "").lower()
+        if is_macos():
+            from gui.design_tokens import get_semantic_status_colors
+            from gui.styles import ThemeManager
+            sc = get_semantic_status_colors(ThemeManager.is_dark())
+            if status == VideoStatus.DOWNLOADING or "downloading" in st_lower or "下载中" in status:
+                item.setForeground(QColor(sc["downloading"]))
+                font.setWeight(QFont.Weight.DemiBold)
+            elif status == VideoStatus.PROCESSING or "processing" in st_lower or "saving" in st_lower or "处理中" in status or "保存中" in status or "儲存中" in status:
+                item.setForeground(QColor(sc["processing"]))
+                font.setWeight(QFont.Weight.DemiBold)
+            elif status == VideoStatus.COMPLETED or "complete" in st_lower or "已完成" in status:
+                item.setForeground(QColor(sc["completed"]))
+                font.setWeight(QFont.Weight.DemiBold)
+            elif status == VideoStatus.SKIPPED or "skip" in st_lower or "已跳过" in status:
+                item.setForeground(QColor(sc["skipped"]))
+                font.setItalic(True)
+            elif status == VideoStatus.WAITING or "wait" in st_lower or "等待中" in status:
+                item.setForeground(QColor(sc["waiting"]))
+                font.setWeight(QFont.Weight.Normal)
+            elif status == VideoStatus.CANCELLED or "cancel" in st_lower or "已取消" in status:
+                item.setForeground(QColor(sc["cancelled"]))
+                font.setItalic(True)
+            elif "retry" in st_lower or "rate limit" in st_lower or "重试" in status or "限流" in status:
+                item.setForeground(QColor(sc["warning"]))
+                font.setItalic(True)
+            elif "fail" in st_lower or "失败" in status or status == VideoStatus.FAILED or "error" in st_lower:
+                item.setForeground(QColor(sc["failed"]))
+                font.setWeight(QFont.Weight.DemiBold)
+            elif "private" in st_lower or "unavailable" in st_lower or "私享" in status or "不可用" in status:
+                item.setForeground(QColor(sc["inaccessible"]))
+                font.setItalic(True)
+            else:
+                item.setForeground(QColor(sc["default"]))
+                font.setWeight(QFont.Weight.Normal)
+            item.setFont(font)
+            return
+
         if status == VideoStatus.DOWNLOADING or "downloading" in st_lower or "下载中" in status:
             item.setForeground(QColor("#0284c7"))  # Sky blue
             font.setBold(True)
@@ -964,10 +1164,39 @@ class VideoTableWidget(QWidget):
     @staticmethod
     def _apply_subtitle_styling(item: QTableWidgetItem, status: str) -> None:
         """Applies clean semantic colors to subtitle status states."""
+        from core.os_compat import is_macos
         font = item.font()
         if font.pointSize() <= 0:
-            font.setPointSize(9)
+            font.setPointSize(12 if is_macos() else 9)
         st = status.lower() if status else ""
+        if is_macos():
+            from gui.design_tokens import get_semantic_status_colors
+            from gui.styles import ThemeManager
+            sc = get_semantic_status_colors(ThemeManager.is_dark())
+            if "complete" in st or "downloaded" in st or "saved" in st or "official" in st or "✓" in st:
+                item.setForeground(QColor(sc["completed"]))
+                font.setWeight(QFont.Weight.DemiBold)
+            elif "auto" in st:
+                item.setForeground(QColor(sc["processing"]))
+                font.setWeight(QFont.Weight.DemiBold)
+            elif "downloading" in st or "fetching" in st or "checking" in st or "detecting" in st:
+                item.setForeground(QColor(sc["downloading"]))
+                font.setWeight(QFont.Weight.DemiBold)
+            elif "skip" in st:
+                item.setForeground(QColor(sc["skipped"]))
+                font.setItalic(True)
+            elif "no sub" in st or "none" in st or "n/a" in st or st in ("-", "—"):
+                item.setForeground(QColor(sc["inaccessible"]))
+                font.setItalic(True)
+            elif "fail" in st or "error" in st:
+                item.setForeground(QColor(sc["failed"]))
+                font.setWeight(QFont.Weight.DemiBold)
+            else:
+                item.setForeground(QColor(sc["default"]))
+                font.setWeight(QFont.Weight.Normal)
+            item.setFont(font)
+            return
+
         if "complete" in st or "downloaded" in st or "saved" in st or "official" in st or "✓" in st:
             item.setForeground(QColor("#16a34a"))  # Green
             font.setBold(True)

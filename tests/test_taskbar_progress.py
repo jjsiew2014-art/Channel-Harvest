@@ -26,9 +26,11 @@ class TestTaskbarProgressManager(unittest.TestCase):
 
     def test_manager_initialization_real_or_fallback(self):
         manager = TaskbarProgressManager(self.widget)
-        # On Windows, is_available should reflect COM availability; on non-Windows it is False
+        # On Windows, is_available should reflect COM availability; on macOS it depends on AppKit
         if sys.platform == "win32":
             self.assertTrue(manager.is_available)
+        elif sys.platform == "darwin":
+            self.assertIsInstance(manager.is_available, bool)
         else:
             self.assertFalse(manager.is_available)
 

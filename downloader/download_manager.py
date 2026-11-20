@@ -19,7 +19,7 @@ import urllib.error
 import http.cookiejar
 from pathlib import Path
 from dataclasses import replace
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Tuple
 
 from PySide6.QtCore import QThread, Signal, QObject
 
@@ -61,71 +61,10 @@ from downloader.lyrics_manager import LyricsManager
 
 
 def kill_child_processes() -> None:
-    """Terminates any child processes (deno, ffmpeg, ffprobe, yt-dlp) spawned by the current process on Windows."""
-    try:
-        import sys
-        if sys.platform != "win32":
-            return
-        import os
-        import ctypes
-        from ctypes import wintypes
-
-        TH32CS_SNAPPROCESS = 0x00000002
-        PROCESS_TERMINATE = 0x0001
-
-        class PROCESSENTRY32(ctypes.Structure):
-            _fields_ = [
-                ('dwSize', wintypes.DWORD),
-                ('cntUsage', wintypes.DWORD),
-                ('th32ProcessID', wintypes.DWORD),
-                ('th32DefaultHeapID', ctypes.c_size_t),
-                ('th32ModuleID', wintypes.DWORD),
-                ('cntThreads', wintypes.DWORD),
-                ('th32ParentProcessID', wintypes.DWORD),
-                ('pcPriClassBase', wintypes.LONG),
-                ('dwFlags', wintypes.DWORD),
-                ('szExeFile', ctypes.c_char * 260)
-            ]
-
-        current_pid = os.getpid()
-        kernel32 = ctypes.windll.kernel32
-        h_snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
-        if h_snapshot == -1:
-            return
-
-        entry = PROCESSENTRY32()
-        entry.dwSize = ctypes.sizeof(PROCESSENTRY32)
-
-        procs = []
-        if kernel32.Process32First(h_snapshot, ctypes.byref(entry)):
-            while True:
-                child_pid = entry.th32ProcessID
-                parent_pid = entry.th32ParentProcessID
-                exe_name = entry.szExeFile.decode('utf-8', errors='ignore').lower()
-                procs.append((child_pid, parent_pid, exe_name))
-                if not kernel32.Process32Next(h_snapshot, ctypes.byref(entry)):
-                    break
-        kernel32.CloseHandle(h_snapshot)
-
-        # Collect all descendant PIDs
-        descendants = set()
-        to_check = {current_pid}
-        while to_check:
-            next_check = set()
-            for pid, ppid, _ in procs:
-                if ppid in to_check and pid not in descendants and pid != current_pid:
-                    descendants.add(pid)
-                    next_check.add(pid)
-            to_check = next_check
-
-        for pid, _, exe_name in procs:
-            if pid in descendants and any(target in exe_name for target in ('deno', 'ffmpeg', 'ffprobe', 'yt-dlp', 'gallery-dl', 'conhost')):
-                h_proc = kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
-                if h_proc:
-                    kernel32.TerminateProcess(h_proc, 1)
-                    kernel32.CloseHandle(h_proc)
-    except Exception:
-        pass
+    """Terminates any child processes (deno, ffmpeg, ffprobe, yt-dlp, gallery-dl) spawned by the current process."""
+    from core.os_compat import kill_process_tree
+    targets = ('deno', 'ffmpeg', 'ffprobe', 'yt-dlp', 'gallery-dl', 'conhost')
+    kill_process_tree(targets=targets)
 
 
 class DownloadManager(QThread):
@@ -390,6 +329,16 @@ class DownloadManager(QThread):
         return converted_list
 
     def run(self) -> None:
+        """Main worker thread entry point with OS background activity assertion (App Nap guard)."""
+        from core.os_compat import begin_background_activity, end_background_activity
+
+        activity_token = begin_background_activity("Channel Harvest download queue")
+        try:
+            self._run_queue()
+        finally:
+            end_background_activity(activity_token)
+
+    def _run_queue(self) -> None:
         """Main worker thread loop executing sequential downloads."""
         total_videos = len(self.videos)
         if total_videos == 0:

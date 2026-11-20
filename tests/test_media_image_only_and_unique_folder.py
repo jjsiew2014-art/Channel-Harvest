@@ -369,18 +369,18 @@ class TestMediaImageOnlyAndUniqueFolder(unittest.TestCase):
     # 12. Requirement 3: Mode Video Only, Audio Only, Assets Only disables Image Format/Quality
     # -------------------------------------------------------------------------
     def test_12_mode_video_audio_assets_disables_image_options(self):
-        """Selecting Video Only, Audio Only, or Assets Only automatically disables Image Format & Quality."""
+        """Selecting Video Only, Audio Only, Video + Audio, or Assets Only automatically disables Image Format & Quality."""
         win = MainWindow()
         try:
-            for mode in (DownloadMode.VIDEO_ONLY, DownloadMode.AUDIO_ONLY, DownloadMode.ASSETS_ONLY):
+            for mode in (DownloadMode.VIDEO_ONLY, DownloadMode.AUDIO_ONLY, DownloadMode.VIDEO_AND_AUDIO, DownloadMode.ASSETS_ONLY):
                 idx = win.mode_combo.findData(mode)
                 win.mode_combo.setCurrentIndex(idx)
                 self.assertFalse(win.image_format_combo.isEnabled(), f"Expected image_format_combo disabled in {mode}")
                 self.assertFalse(win.image_quality_combo.isEnabled(), f"Expected image_quality_combo disabled in {mode}")
                 self.assertFalse(win.preserve_original_images_cb.isEnabled(), f"Expected preserve_original_images_cb disabled in {mode}")
 
-            # Enabled in Image Only and Video + Audio
-            for mode in (DownloadMode.IMAGE_ONLY, DownloadMode.VIDEO_AND_AUDIO):
+            # Enabled in Image Only and Video + Image
+            for mode in (DownloadMode.IMAGE_ONLY, DownloadMode.VIDEO_AND_IMAGE):
                 idx = win.mode_combo.findData(mode)
                 win.mode_combo.setCurrentIndex(idx)
                 self.assertTrue(win.image_format_combo.isEnabled(), f"Expected image_format_combo enabled in {mode}")

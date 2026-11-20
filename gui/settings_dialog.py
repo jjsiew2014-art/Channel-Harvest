@@ -239,11 +239,11 @@ class SettingsDialog(QDialog):
 
         self.setWindowTitle(tr("settings_window_title"))
 
-        self.setFixedWidth(580)
-
-        self.resize(580, 840)
-
-        self.setMinimumHeight(600)
+        from core.os_compat import is_macos
+        if not is_macos():
+            self.setFixedWidth(580)
+            self.resize(580, 840)
+            self.setMinimumHeight(600)
 
         self.setModal(True)
 
@@ -382,9 +382,21 @@ class SettingsDialog(QDialog):
         text_col.setContentsMargins(0, 0, 0, 0)
         text_col.setSpacing(2)
 
-        title_lbl.setStyleSheet("font-size: 13px; font-weight: 600;")
-        is_dark = ThemeManager.is_dark()
-        desc_lbl.setStyleSheet(f"font-size: 12px; color: {'#94a3b8' if is_dark else '#64748b'};")
+        from core.os_compat import is_macos
+        if is_macos():
+            row_widget.setStyleSheet("background-color: transparent;")
+            title_lbl.setStyleSheet("font-size: 13px; font-weight: 500;")
+            title_lbl.setWordWrap(True)
+            from gui.design_tokens import get_tokens
+            c = get_tokens(ThemeManager.is_dark()).colors
+            desc_lbl.setStyleSheet(f"font-size: 12px; color: {c.text_secondary};")
+            desc_lbl.setWordWrap(True)
+        else:
+            title_lbl.setStyleSheet("font-size: 13px; font-weight: 600;")
+            title_lbl.setWordWrap(True)
+            is_dark = ThemeManager.is_dark()
+            desc_lbl.setStyleSheet(f"font-size: 12px; color: {'#94a3b8' if is_dark else '#64748b'};")
+            desc_lbl.setWordWrap(True)
 
         text_col.addWidget(title_lbl)
         text_col.addWidget(desc_lbl)
@@ -398,15 +410,11 @@ class SettingsDialog(QDialog):
 
     def _init_ui(self) -> None:
 
-        """Builds the clean, modern visual layout."""
+        """Builds the clean, modern visual layout (Windows vertical scroll or macOS split-pane)."""
 
-        root_layout = QVBoxLayout(self)
+        from core.os_compat import get_monospace_font_css, is_macos
 
-        root_layout.setContentsMargins(20, 16, 20, 14)
-
-        root_layout.setSpacing(10)
-
-
+        mono_css = get_monospace_font_css()
 
         # ---------------------------------------------------------------------
 
@@ -496,47 +504,39 @@ class SettingsDialog(QDialog):
 
         header_layout.addLayout(title_col, stretch=1)
 
-        root_layout.addLayout(header_layout)
+        if is_macos():
+            from gui.mac_components import SectionHeader
+            def _make_section_label(text: str) -> QLabel:
+                return SectionHeader(text, object_name="sectionHeader", preserve_raw_text=True)
+            def _new_section_widget():
+                w = QWidget()
+                l = QVBoxLayout(w)
+                l.setContentsMargins(0, 0, 0, 0)
+                l.setSpacing(9)
+                return w, l
+        else:
+            def _make_section_label(text: str) -> QLabel:
+                lbl = QLabel(text)
+                lbl.setObjectName("sectionHeader")
+                return lbl
+            scroll_area = QScrollArea()
+            scroll_area.setWidgetResizable(True)
+            scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+            scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
+            content_widget = QWidget()
+            scroll_layout = QVBoxLayout(content_widget)
+            scroll_layout.setContentsMargins(4, 2, 8, 2)
+            scroll_layout.setSpacing(9)
 
-
-        root_layout.addWidget(self._create_divider())
-
-
-
-        # ---------------------------------------------------------------------
-
-        # CENTRAL SCROLL AREA (Ensures clean fit on all laptop resolutions)
-
-        # ---------------------------------------------------------------------
-
-        scroll_area = QScrollArea()
-
-        scroll_area.setWidgetResizable(True)
-
-        scroll_area.setFrameShape(QFrame.Shape.NoFrame)
-
-        scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-
-
-
-        content_widget = QWidget()
-
-        layout = QVBoxLayout(content_widget)
-
-        layout.setContentsMargins(4, 2, 8, 2)
-
-        layout.setSpacing(9)
-
-
-
-        # ---------------------------------------------------------------------
+            def _new_section_widget():
+                return content_widget, scroll_layout
 
         # ---------------------------------------------------------------------
         # 2. GENERAL SECTION
         # ---------------------------------------------------------------------
-        self.general_title = QLabel(tr("settings_general"))
-        self.general_title.setObjectName("sectionHeader")
+        sec_general, layout = _new_section_widget()
+        self.general_title = _make_section_label(tr("settings_general"))
         layout.addWidget(self.general_title)
 
         general_card = QFrame()
@@ -664,13 +664,14 @@ class SettingsDialog(QDialog):
         )
 
         layout.addWidget(general_card)
-        layout.addWidget(self._create_divider())
+        if not is_macos():
+            layout.addWidget(self._create_divider())
 
         # ---------------------------------------------------------------------
         # 3. APPEARANCE SECTION
         # ---------------------------------------------------------------------
-        self.appear_title = QLabel(tr("settings_appearance"))
-        self.appear_title.setObjectName("sectionHeader")
+        sec_appearance, layout = _new_section_widget()
+        self.appear_title = _make_section_label(tr("settings_appearance"))
         layout.addWidget(self.appear_title)
 
         theme_row = QHBoxLayout()
@@ -694,7 +695,6 @@ class SettingsDialog(QDialog):
             self.theme_combo.setCurrentIndex(idx)
         self.theme_combo.currentIndexChanged.connect(self._on_theme_combo_changed)
         theme_row.addWidget(self.theme_combo)
-        layout.addLayout(theme_row)
 
         # Language row
         lang_row = QHBoxLayout()
@@ -717,16 +717,29 @@ class SettingsDialog(QDialog):
             self.lang_combo.setCurrentIndex(l_idx)
         self.lang_combo.currentIndexChanged.connect(self._on_lang_combo_changed)
         lang_row.addWidget(self.lang_combo)
-        layout.addLayout(lang_row)
 
-        layout.addWidget(self._create_divider())
+        if is_macos():
+            appear_card = QFrame()
+            appear_card.setObjectName("generalCard")
+            appear_card_layout = QVBoxLayout(appear_card)
+            appear_card_layout.setContentsMargins(16, 10, 16, 10)
+            appear_card_layout.setSpacing(8)
+            theme_row.setContentsMargins(4, 2, 4, 2)
+            lang_row.setContentsMargins(4, 2, 4, 2)
+            appear_card_layout.addLayout(theme_row)
+            appear_card_layout.addWidget(self._create_card_inner_divider())
+            appear_card_layout.addLayout(lang_row)
+            layout.addWidget(appear_card)
+        else:
+            layout.addLayout(theme_row)
+            layout.addLayout(lang_row)
+            layout.addWidget(self._create_divider())
+
         # 3. RUNTIME MANAGER SECTION
-
         # ---------------------------------------------------------------------
+        sec_runtime, layout = _new_section_widget()
 
-        self.runtime_title = QLabel(tr("runtime_manager_title"))
-
-        self.runtime_title.setObjectName("sectionHeader")
+        self.runtime_title = _make_section_label(tr("runtime_manager_title"))
 
         layout.addWidget(self.runtime_title)
 
@@ -769,16 +782,16 @@ class SettingsDialog(QDialog):
         # Table Headers
 
         self.th_comp = QLabel(tr("th_component"))
-
-        self.th_comp.setStyleSheet("font-size: 11px; font-weight: 600; color: #64748b;")
-
         self.th_ver = QLabel(tr("th_current_version"))
-
-        self.th_ver.setStyleSheet("font-size: 11px; font-weight: 600; color: #64748b;")
-
         self.th_stat = QLabel(tr("th_status"))
-
-        self.th_stat.setStyleSheet("font-size: 11px; font-weight: 600; color: #64748b;")
+        if is_macos():
+            for th in (self.th_comp, self.th_ver, self.th_stat):
+                th.setObjectName("captionLabel")
+                th.setStyleSheet("font-weight: 600;")
+        else:
+            self.th_comp.setStyleSheet("font-size: 11px; font-weight: 600; color: #64748b;")
+            self.th_ver.setStyleSheet("font-size: 11px; font-weight: 600; color: #64748b;")
+            self.th_stat.setStyleSheet("font-size: 11px; font-weight: 600; color: #64748b;")
 
 
 
@@ -818,7 +831,7 @@ class SettingsDialog(QDialog):
 
             ver_lbl = QLabel(ver_display)
 
-            ver_lbl.setStyleSheet("font-size: 12px; font-family: Consolas, monospace;")
+            ver_lbl.setStyleSheet(f"font-size: 12px; font-family: {mono_css};")
 
             
 
@@ -876,9 +889,11 @@ class SettingsDialog(QDialog):
 
         self._update_runtime_btn = QPushButton(tr("update_available_components"))
 
-        self._update_runtime_btn.setObjectName("compactButton")
-
-        self._update_runtime_btn.setStyleSheet("background-color: #0066cc; color: #ffffff; font-weight: 600;")
+        if is_macos():
+            self._update_runtime_btn.setObjectName("primaryButton")
+        else:
+            self._update_runtime_btn.setObjectName("compactButton")
+            self._update_runtime_btn.setStyleSheet("background-color: #0066cc; color: #ffffff; font-weight: 600;")
 
         self._update_runtime_btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -913,26 +928,19 @@ class SettingsDialog(QDialog):
 
 
         layout.addWidget(runtime_card)
-
-
-
-        layout.addWidget(self._create_divider())
-
-
+        if not is_macos():
+            layout.addWidget(self._create_divider())
 
         # ---------------------------------------------------------------------
-
         # 4. PLATFORM AUTHENTICATION SECTION
-
         # ---------------------------------------------------------------------
+        sec_auth, layout = _new_section_widget()
 
         auth_header_row = QHBoxLayout()
 
         auth_header_row.setContentsMargins(0, 0, 0, 0)
 
-        self.auth_title = QLabel(tr("settings_auth"))
-
-        self.auth_title.setObjectName("sectionHeader")
+        self.auth_title = _make_section_label(tr("settings_auth"))
 
         auth_header_row.addWidget(self.auth_title)
 
@@ -941,8 +949,10 @@ class SettingsDialog(QDialog):
 
 
         self.auth_platform_lbl = QLabel(tr("auth_platform_label"))
-
-        self.auth_platform_lbl.setStyleSheet("font-size: 12px; color: #64748b; font-weight: 500;")
+        if is_macos():
+            self.auth_platform_lbl.setObjectName("formLabel")
+        else:
+            self.auth_platform_lbl.setStyleSheet("font-size: 12px; color: #64748b; font-weight: 500;")
 
         auth_header_row.addWidget(self.auth_platform_lbl)
 
@@ -1088,16 +1098,18 @@ class SettingsDialog(QDialog):
 
 
         self.none_status_lbl = QLabel(f"<b>{tr('auth_status_label')}</b> {tr('status_not_configured')}")
-
-        self.none_status_lbl.setStyleSheet("font-size: 12px; color: #64748b;")
+        if is_macos():
+            self.none_status_lbl.setObjectName("mutedLabel")
+        else:
+            self.none_status_lbl.setStyleSheet("font-size: 12px; color: #64748b;")
 
         none_layout.addWidget(self.none_status_lbl)
 
-
-
         self.none_hint_lbl = QLabel(tr("auth_none_hint"))
-
-        self.none_hint_lbl.setStyleSheet("font-size: 11px; color: #64748b;")
+        if is_macos():
+            self.none_hint_lbl.setObjectName("captionLabel")
+        else:
+            self.none_hint_lbl.setStyleSheet("font-size: 11px; color: #64748b;")
 
         self.none_hint_lbl.setWordWrap(True)
 
@@ -1280,8 +1292,10 @@ class SettingsDialog(QDialog):
 
 
         self.cookie_file_hint_lbl = QLabel(tr("auth_cookie_file_hint"))
-
-        self.cookie_file_hint_lbl.setStyleSheet("font-size: 11px; color: #64748b;")
+        if is_macos():
+            self.cookie_file_hint_lbl.setObjectName("captionLabel")
+        else:
+            self.cookie_file_hint_lbl.setStyleSheet("font-size: 11px; color: #64748b;")
 
         self.cookie_file_hint_lbl.setWordWrap(True)
 
@@ -1376,18 +1390,16 @@ class SettingsDialog(QDialog):
 
 
         self.cookie_privacy_lbl = QLabel(f"🔒 <i>{tr('auth_cookie_file_privacy_notice')}</i>")
-
-        self.cookie_privacy_lbl.setStyleSheet("font-size: 11px; color: #94a3b8;")
+        if is_macos():
+            self.cookie_privacy_lbl.setObjectName("captionLabel")
+        else:
+            self.cookie_privacy_lbl.setStyleSheet("font-size: 11px; color: #94a3b8;")
 
         self.cookie_privacy_lbl.setWordWrap(True)
 
         file_layout.addWidget(self.cookie_privacy_lbl)
 
-
-
         auth_box.addWidget(self.auth_file_panel)
-
-
 
         # 4.5 Diagnostics Sub-Section
 
@@ -1398,8 +1410,10 @@ class SettingsDialog(QDialog):
         last_s = self.settings_manager.get("last_auth_status", "NOT_CONFIGURED")
 
         self.auth_last_test_lbl = QLabel(f"<b>{tr('auth_last_test')}</b> {last_s}")
-
-        self.auth_last_test_lbl.setStyleSheet("font-size: 11px; color: #64748b;")
+        if is_macos():
+            self.auth_last_test_lbl.setObjectName("captionLabel")
+        else:
+            self.auth_last_test_lbl.setStyleSheet("font-size: 11px; color: #64748b;")
 
         diag_sub_box.addWidget(self.auth_last_test_lbl)
 
@@ -1444,22 +1458,15 @@ class SettingsDialog(QDialog):
         # Sync state from settings
 
         self._sync_auth_ui_from_settings()
-
-
-
-        layout.addWidget(self._create_divider())
-
-
+        if not is_macos():
+            layout.addWidget(self._create_divider())
 
         # ---------------------------------------------------------------------
-
         # 5. DIAGNOSTIC REPORT SECTION
-
         # ---------------------------------------------------------------------
+        sec_diag, layout = _new_section_widget()
 
-        self.diag_title = QLabel(tr("diagnostic_report_title"))
-
-        self.diag_title.setObjectName("sectionHeader")
+        self.diag_title = _make_section_label(tr("diagnostic_report_title"))
 
         layout.addWidget(self.diag_title)
 
@@ -1474,8 +1481,10 @@ class SettingsDialog(QDialog):
 
 
         self.diag_desc = QLabel(tr("diagnostic_report_desc"))
-
-        self.diag_desc.setStyleSheet("font-size: 12px; color: #64748b;")
+        if is_macos():
+            self.diag_desc.setObjectName("mutedLabel")
+        else:
+            self.diag_desc.setStyleSheet("font-size: 12px; color: #64748b;")
 
         self.diag_desc.setWordWrap(True)
 
@@ -1530,22 +1539,15 @@ class SettingsDialog(QDialog):
 
 
         layout.addLayout(diag_box)
-
-
-
-        layout.addWidget(self._create_divider())
-
-
+        if not is_macos():
+            layout.addWidget(self._create_divider())
 
         # ---------------------------------------------------------------------
-
         # 6. DATA DIRECTORY SECTION
-
         # ---------------------------------------------------------------------
+        sec_data, layout = _new_section_widget()
 
-        self.data_title = QLabel(tr("settings_data_dir"))
-
-        self.data_title.setObjectName("sectionHeader")
+        self.data_title = _make_section_label(tr("settings_data_dir"))
 
         layout.addWidget(self.data_title)
 
@@ -1577,7 +1579,7 @@ class SettingsDialog(QDialog):
 
         data_path_lbl = QLabel(app_data_path)
 
-        data_path_lbl.setStyleSheet("font-size: 11px; font-family: Consolas, monospace;")
+        data_path_lbl.setStyleSheet(f"font-size: 11px; font-family: {mono_css};")
 
         data_path_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
@@ -1605,18 +1607,6 @@ class SettingsDialog(QDialog):
 
         layout.addLayout(data_box)
 
-
-
-        scroll_area.setWidget(content_widget)
-
-        root_layout.addWidget(scroll_area, stretch=1)
-
-
-
-        root_layout.addWidget(self._create_divider())
-
-
-
         # ---------------------------------------------------------------------
 
         # 7. FOOTER SECTION
@@ -1638,16 +1628,18 @@ class SettingsDialog(QDialog):
 
 
         copyright_lbl = QLabel("Channel Harvest © 2026")
-
-        copyright_lbl.setStyleSheet("font-size: 11px; color: #94a3b8;")
+        copyright_lbl.setObjectName("captionLabel")
+        if not is_macos():
+            copyright_lbl.setStyleSheet("font-size: 11px; color: #94a3b8;")
 
         dev_col.addWidget(copyright_lbl)
 
 
 
         self.dev_lbl = QLabel(f"Developed by {self.DEVELOPER}")
-
-        self.dev_lbl.setStyleSheet("font-size: 11px; color: #94a3b8;")
+        self.dev_lbl.setObjectName("captionLabel")
+        if not is_macos():
+            self.dev_lbl.setStyleSheet("font-size: 11px; color: #94a3b8;")
 
         dev_col.addWidget(self.dev_lbl)
 
@@ -1661,7 +1653,7 @@ class SettingsDialog(QDialog):
 
         self.close_btn = QPushButton(tr("close"))
 
-        self.close_btn.setObjectName("primaryButton")
+        self.close_btn.setObjectName("secondaryButton" if is_macos() else "primaryButton")
 
         self.close_btn.setMinimumHeight(32)
 
@@ -1673,8 +1665,35 @@ class SettingsDialog(QDialog):
 
         footer_layout.addWidget(self.close_btn)
 
+        if is_macos():
+            from gui.views.mac_settings_dialog import build_macos_settings_layout
 
+            build_macos_settings_layout(
+                self,
+                header_layout=header_layout,
+                sections={
+                    "general": sec_general,
+                    "appearance": sec_appearance,
+                    "runtime": sec_runtime,
+                    "auth": sec_auth,
+                    "diagnostics": sec_diag,
+                    "data": sec_data,
+                },
+                footer_layout=footer_layout,
+            )
+            return
 
+        # Windows classic single-scroll assembly
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(20, 16, 20, 14)
+        root_layout.setSpacing(10)
+
+        root_layout.addLayout(header_layout)
+        root_layout.addWidget(self._create_divider())
+
+        scroll_area.setWidget(content_widget)
+        root_layout.addWidget(scroll_area, stretch=1)
+        root_layout.addWidget(self._create_divider())
         root_layout.addLayout(footer_layout)
 
 
@@ -1690,6 +1709,13 @@ class SettingsDialog(QDialog):
     def _format_status_html(self, status: str, latest_ver: str = "") -> str:
 
         """Formats the status string with clean theme-aware colors."""
+        from core.os_compat import is_macos
+        if is_macos():
+            from gui.design_tokens import get_tokens
+            c = get_tokens(ThemeManager.is_dark()).colors
+            c_warn, c_ok, c_info, c_err = c.warning, c.success, c.accent, c.error
+        else:
+            c_warn, c_ok, c_info, c_err = "#f59e0b", "#16a34a", "#0284c7", "#dc2626"
 
         low = status.lower()
 
@@ -1697,27 +1723,27 @@ class SettingsDialog(QDialog):
 
             tag = f" (v{latest_ver})" if latest_ver else ""
 
-            return f"<span style='color: #f59e0b; font-weight: 600;'>● {tr('status_update_available')}{tag}</span>"
+            return f"<span style='color: {c_warn}; font-weight: 600;'>● {tr('status_update_available')}{tag}</span>"
 
         elif "up to date" in low:
 
-            return f"<span style='color: #16a34a; font-weight: 600;'>● {tr('status_up_to_date')}</span>"
+            return f"<span style='color: {c_ok}; font-weight: 600;'>● {tr('status_up_to_date')}</span>"
 
         elif "checking" in low or "detecting" in low:
 
-            return f"<span style='color: #0284c7; font-weight: 500;'>● {tr('status_checking')}</span>"
+            return f"<span style='color: {c_info}; font-weight: 500;'>● {tr('status_checking')}</span>"
 
         elif "not installed" in low:
 
-            return f"<span style='color: #dc2626; font-weight: 600;'>● {tr('status_not_installed')}</span>"
+            return f"<span style='color: {c_err}; font-weight: 600;'>● {tr('status_not_installed')}</span>"
 
         elif "not found" in low:
 
-            return f"<span style='color: #dc2626; font-weight: 600;'>● {tr('status_not_found')}</span>"
+            return f"<span style='color: {c_err}; font-weight: 600;'>● {tr('status_not_found')}</span>"
 
         elif "error" in low:
 
-            return f"<span style='color: #dc2626; font-weight: 500;'>● {tr('status_error')}</span>"
+            return f"<span style='color: {c_err}; font-weight: 500;'>● {tr('status_error')}</span>"
 
         return f"<span>{status}</span>"
 
@@ -1729,6 +1755,17 @@ class SettingsDialog(QDialog):
 
         if not self._ver_badge:
 
+            return
+
+        from core.os_compat import is_macos
+        if is_macos():
+            from gui.design_tokens import get_tokens
+            c = get_tokens(ThemeManager.is_dark()).colors
+            self._ver_badge.setStyleSheet(
+                f"background-color: {c.surface_elevated}; color: {c.text_secondary}; "
+                f"border: 1px solid {c.separator}; font-size: 11px; "
+                f"font-weight: 600; padding: 2px 8px; border-radius: 9px;"
+            )
             return
 
         if ThemeManager.is_dark():
@@ -1758,7 +1795,12 @@ class SettingsDialog(QDialog):
         """Listener invoked when application theme changes dynamically."""
 
         self._update_badge_style()
-        desc_color = "#94a3b8" if is_dark else "#64748b"
+        from core.os_compat import is_macos
+        if is_macos():
+            from gui.design_tokens import get_tokens
+            desc_color = get_tokens(is_dark).colors.text_secondary
+        else:
+            desc_color = "#94a3b8" if is_dark else "#64748b"
         for attr in ("notif_desc_lbl", "auto_scan_on_paste_desc_lbl", "skip_downloaded_media_desc_lbl", "clear_link_desc_lbl", "clear_media_list_desc_lbl", "clear_custom_folder_desc_lbl", "include_media_id_desc_lbl"):
             lbl = getattr(self, attr, None)
             if lbl:
@@ -3102,7 +3144,7 @@ class SettingsDialog(QDialog):
 
     def _on_open_log_folder_clicked(self) -> None:
 
-        """Opens the %APPDATA%/ChannelHarvest/logs directory in Windows File Explorer."""
+        """Opens the application logs directory in the native file manager."""
 
         logs_dir = get_logs_dir()
 
@@ -3110,7 +3152,8 @@ class SettingsDialog(QDialog):
 
             try:
 
-                os.startfile(str(logs_dir))
+                from core.os_compat import open_directory
+                open_directory(logs_dir)
 
             except Exception as e:
 
@@ -3582,7 +3625,7 @@ class SettingsDialog(QDialog):
 
     def _on_open_data_folder(self) -> None:
 
-        """Opens %APPDATA%/ChannelHarvest in File Explorer."""
+        """Opens application data folder in the native file manager."""
 
         path = get_app_data_dir()
 
@@ -3590,7 +3633,8 @@ class SettingsDialog(QDialog):
 
             try:
 
-                os.startfile(str(path))
+                from core.os_compat import open_directory
+                open_directory(path)
 
             except Exception as e:
 
@@ -4064,4 +4108,9 @@ class SettingsDialog(QDialog):
         if hasattr(self, "close_btn"):
 
             self.close_btn.setText(tr("close"))
+
+        from core.os_compat import is_macos
+        if is_macos():
+            from gui.views.mac_settings_dialog import retranslate_macos_settings_sidebar
+            retranslate_macos_settings_sidebar(self)
 

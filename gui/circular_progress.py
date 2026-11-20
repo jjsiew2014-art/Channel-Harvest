@@ -78,14 +78,23 @@ class CircularProgressIndicator(QWidget):
         rect = QRectF(margin, margin, width - 2 * margin, height - 2 * margin)
 
         # Draw subtle track ring
-        track_color = QColor(148, 163, 184, 70)  # Slate-400 with alpha
+        from core.os_compat import is_macos
+        if is_macos():
+            from gui.design_tokens import get_tokens
+            from gui.styles import ThemeManager
+            c = get_tokens(ThemeManager.is_dark()).colors
+            track_color = QColor(255, 255, 255, 38) if ThemeManager.is_dark() else QColor(0, 0, 0, 30)
+            accent_color = QColor(c.accent)
+        else:
+            track_color = QColor(148, 163, 184, 70)  # Slate-400 with alpha
+            accent_color = QColor(2, 132, 199)  # Vibrant primary sky-blue (#0284c7)
+
         track_pen = QPen(track_color, pen_width)
         track_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(track_pen)
         painter.drawEllipse(rect)
 
         # Draw active spinner / progress arc
-        accent_color = QColor(2, 132, 199)  # Vibrant primary sky-blue (#0284c7)
         arc_pen = QPen(accent_color, pen_width)
         arc_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(arc_pen)

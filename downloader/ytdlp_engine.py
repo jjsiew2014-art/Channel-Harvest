@@ -2369,8 +2369,11 @@ class ChannelScanWorker(QThread):
 
     def run(self) -> None:
         """Runs extraction off the main thread using platform adapter."""
+        from core.os_compat import begin_background_activity, end_background_activity
+
         self.scan_started.emit()
         self.log_message.emit(f"[INFO] Starting background scan for: {self.url}")
+        activity_token = begin_background_activity("Channel Harvest media scan")
 
         try:
             from core.platform import PlatformRegistry
@@ -2480,4 +2483,5 @@ class ChannelScanWorker(QThread):
             self.scan_error.emit(f"An unexpected error occurred:\n{str(e)}")
 
         finally:
+            end_background_activity(activity_token)
             self.scan_finished.emit()

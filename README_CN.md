@@ -15,10 +15,14 @@
 </p>
 
 <p align="center">
-  <img alt="版本" src="https://img.shields.io/badge/version-1.4.2-6C63FF?style=flat-square"/>
-  <img alt="操作系统" src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-blue?style=flat-square"/>
+  <img alt="版本" src="https://img.shields.io/badge/version-1.4.3-6C63FF?style=flat-square"/>
+  <img alt="操作系统" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20macOS%20Apple%20Silicon-blue?style=flat-square"/>
   <img alt="开源许可" src="https://img.shields.io/badge/license-MIT-22C55E?style=flat-square"/>
   <img alt="Python" src="https://img.shields.io/badge/python-3.10%2B-F59E0B?style=flat-square"/>
+</p>
+
+<p align="center">
+  <img src="Channel%20Harvest%20Screenshot.png" alt="Channel Harvest 界面截图" width="900"/>
 </p>
 
 ---
@@ -99,7 +103,9 @@
 ### 🖥️ 现代化桌面体验与交互设计
 * **粘贴自动扫描 (Auto-Scan on Paste)**：在“设置 -> 通用”中随心开启。当剪贴板复制有效平台链接并粘贴到输入框时，软件即刻自动启动解析（键盘手动键入时不会误触发）。
 * **Available Media 媒体列表管理**：实时直观显示当前已发现项、总条目数计数器、动态状态徽章，扫描完成后自动选中全部条目。
-* **PySide6 原生流畅交互**：提供经过精心调优的深色 (Dark) 与浅色 (Light) 主题，集成 Windows 任务栏实时动态下载进度条 (`ITaskbarList3`)，全后台无阻塞扫描与多线程并发下载。
+* **PySide6 双平台原生流畅体验（Windows & macOS）**：
+  * **Windows 10 / 11**：深色与浅色主题，集成 Windows 任务栏实时动态下载进度条 (`ITaskbarList3`)。
+  * **macOS Apple Silicon (arm64)**：原生石墨灰深色 / 浅色 macOS 界面设计，支持随系统外观实时切换（System / Light / Dark）、统一标题栏与工具栏、原生全局菜单栏（`Cmd+,`、`Cmd+O`、`Cmd+L`、`Cmd+I`）、可折叠 Inspector 侧边栏，以及扫描/下载期间自动抑制 App Nap 节能降频。
 * **解耦式进度监控与精准权重**：分离当前单文件进度与全局队列进度，后处理阶梯式权重设计确保封面、音频与歌词全部写入完毕后才判定为 100%。
 * **三语界面动态即时切换**：无需重启应用程序，在设置中即可在 **English**、**简体中文** 与 **繁體中文** 之间即时无缝切换。
 * **组件运行环境仪表盘**：主界面直观呈现 `yt-dlp`、`gallery-dl`、`Deno` 与 `FFmpeg` 的就绪状态与本地版本号，支持一键在线后台静默升级。
@@ -109,14 +115,32 @@
 
 ## 📥 下载与安装
 
-欢迎前往 [GitHub Releases](https://github.com/jjsiew2014-art/ChannelHarvest/releases) 页面下载适用于 **Windows 10 / 11 (64位)** 的最新正式发布版本：
+欢迎前往 [GitHub Releases](https://github.com/jjsiew2014-art/ChannelHarvest/releases) 页面下载适用于 **Windows 10 / 11 (64位)** 与 **macOS (Apple Silicon arm64)** 的最新正式发布版本：
 
 | 软件包版本 | 文件名 | 描述 |
 | :--- | :--- | :--- |
-| **Windows 安装向导** (推荐) | `ChannelHarvest-Setup-v1.4.2.exe` | 标准向导式安装程序 (基于 Inno Setup)，自动创建桌面快捷方式并附带卸载程序 |
-| **独立便携压缩包** | `ChannelHarvest-Portable-v1.4.2.zip` | 绿色免安装版 —— 解压到任意目录直接运行 `ChannelHarvest.exe` 即可使用 |
+| **Windows 安装向导** (推荐) | `ChannelHarvest-Setup-v1.4.3.exe` | 标准向导式安装程序 (基于 Inno Setup)，自动创建桌面快捷方式并附带卸载程序 |
+| **独立便携压缩包** | `ChannelHarvest-Portable-v1.4.3.zip` | 绿色免安装版 —— 解压到任意目录直接运行 `ChannelHarvest.exe` 即可使用 |
+| **macOS Apple Silicon 镜像** | `ChannelHarvest-mac-arm64-v1.4.3.dmg` | 原生 Apple Silicon `Channel Harvest.app` 应用包（适配 macOS 原生视觉与交互设计） |
 
-> **提示**：两个发布包均已预先完整集成所必需的外部运行时二进制组件 (`ffmpeg.exe`, `ffprobe.exe`, `deno.exe`, `yt-dlp.exe`)，开箱即用，无需额外配置环境变量。
+> **提示**：各平台发布包均已预先完整集成所必需的外部运行时二进制组件 (`ffmpeg`, `ffprobe`, `deno`, `yt-dlp`)，开箱即用，无需额外配置环境变量。
+
+---
+
+## 🍎 macOS 安装与 Gatekeeper 提示说明
+
+1. 打开 `ChannelHarvest-mac-arm64-v1.4.3.dmg`，将 **`Channel Harvest.app`** 拖入 **Applications（应用程序）** 文件夹。
+2. 由于当前 macOS 应用采用本地 Ad-hoc 签名（未经过 Apple Developer ID 公证），首次启动时 macOS Gatekeeper 可能会提示“无法验证开发者”或“已损坏”。
+3. 可在“终端”执行以下命令解除隔离属性后正常打开：
+   ```bash
+   xattr -cr "/Applications/Channel Harvest.app"
+   ```
+   *(或在“系统设置 -> 隐私与安全性”中点击“仍要打开”。)*
+
+可在 macOS 终端核验安装包 SHA-256 哈希值（对照 `SHA256SUMS-macOS.txt`）：
+```bash
+shasum -a 256 ChannelHarvest-mac-arm64-v1.4.3.dmg
+```
 
 ---
 
@@ -131,8 +155,8 @@
 你可以在 Windows PowerShell 中计算所下载文件的 SHA-256 哈希值，并与官方发布的 `SHA256SUMS.txt` 进行比对核实完整性：
 
 ```powershell
-Get-FileHash ChannelHarvest-Setup-v1.4.2.exe -Algorithm SHA256
-Get-FileHash ChannelHarvest-Portable-v1.4.2.zip -Algorithm SHA256
+Get-FileHash ChannelHarvest-Setup-v1.4.3.exe -Algorithm SHA256
+Get-FileHash ChannelHarvest-Portable-v1.4.3.zip -Algorithm SHA256
 ```
 
 ---
@@ -275,9 +299,23 @@ python build.py
 2. 自动生成多尺寸应用图标并注入 Windows PE 版本元数据。
 3. 清理缓存并通过 PyInstaller 执行 onedir 冻结打包。
 4. 将 `runtime/` 工具链完整复制部署至 `dist/ChannelHarvest/` 内部。
-5. 生成便携免安装包 `release/ChannelHarvest-Portable-v1.4.2.zip`。
-6. 调用 Inno Setup 编译器生成向导安装包 `release/ChannelHarvest-Setup-v1.4.2.exe`。
+5. 生成便携免安装包 `release/ChannelHarvest-Portable-v1.4.3.zip`。
+6. 调用 Inno Setup 编译器生成向导安装包 `release/ChannelHarvest-Setup-v1.4.3.exe`。
 7. 计算全部发布资产的 SHA-256 校验和并写入 `release/SHA256SUMS.txt`。
+
+### macOS (Apple Silicon arm64) 构建与运行
+```bash
+git clone https://github.com/jjsiew2014-art/ChannelHarvest.git
+cd "ChannelHarvest"
+python3 -m venv .venv_mac
+.venv_mac/bin/pip install -r requirements-mac.txt
+
+# 源码运行（或直接双击 Launch_ChannelHarvest_Mac.command）
+.venv_mac/bin/python app.py
+
+# 一键构建 Channel Harvest.app 与 DMG 安装镜像
+.venv_mac/bin/python build_mac.py
+```
 
 ---
 

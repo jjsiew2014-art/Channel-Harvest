@@ -15,10 +15,14 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.4.5-6C63FF?style=flat-square"/>
-  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-blue?style=flat-square"/>
+  <img alt="Version" src="https://img.shields.io/badge/version-1.4.3-6C63FF?style=flat-square"/>
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20macOS%20Apple%20Silicon-blue?style=flat-square"/>
   <img alt="License" src="https://img.shields.io/badge/license-MIT-22C55E?style=flat-square"/>
   <img alt="Python" src="https://img.shields.io/badge/python-3.10%2B-F59E0B?style=flat-square"/>
+</p>
+
+<p align="center">
+  <img src="Channel%20Harvest%20Screenshot.png" alt="Channel Harvest Screenshot" width="900"/>
 </p>
 
 ---
@@ -86,7 +90,9 @@ Easily switch between platforms directly from the top navigation bar with adapti
 ### 🖥️ Modern Desktop Experience & Diagnostics
 * **Auto-Scan on Paste**: Toggleable in Settings -> General. Seamlessly triggers link inspection and scanning when a valid URL is pasted into the input field.
 * **Available Media Table**: Clear `"XXX media found"` counters, `"No media available"` empty state, automatic post-scan item selection, and live status badges.
-* **Responsive PySide6 UI**: Native Dark and Light themes, Windows taskbar dynamic progress bar (`ITaskbarList3`), and non-blocking background scanning/download queues.
+* **Responsive PySide6 UI (Windows & macOS Native)**:
+  * **Windows 10/11**: Crisp Light & Dark themes with Windows taskbar dynamic progress bar (`ITaskbarList3`).
+  * **macOS Apple Silicon (arm64)**: Native macOS Sequoia/Tahoe-inspired graphite Dark & Light appearances with live System Appearance switching, unified titlebar/toolbar, native menu bar (`Cmd+,`, `Cmd+O`, `Cmd+L`, `Cmd+I`), collapsible Inspector sidebar, and App Nap prevention during active tasks.
 * **Decoupled Progress Tracking**: Independent `Current Media` and `Overall Progress` tracking with smooth stage weighting.
 * **Trilingual Localization**: Instant dynamic switching between English, 简体中文, and 繁體中文 directly from Settings without application restart.
 * **Component Dashboard & Diagnostics**: Live health inspection of core binaries, one-click system diagnostics, and background in-app updater for both yt-dlp and gallery-dl.
@@ -96,14 +102,32 @@ Easily switch between platforms directly from the top navigation bar with adapti
 
 ## 📥 Download & Installation
 
-Visit the [GitHub Releases](https://github.com/jjsiew2014-art/ChannelHarvest/releases) page to download the latest release for **Windows 10 / 11 (64-bit)**:
+Visit the [GitHub Releases](https://github.com/jjsiew2014-art/ChannelHarvest/releases) page to download the latest release for **Windows 10 / 11 (64-bit)** and **macOS (Apple Silicon arm64)**:
 
 | Package | File | Description |
 | :--- | :--- | :--- |
-| **Windows Installer** (Recommended) | `ChannelHarvest-Setup-v1.4.2.exe` | Standard setup wizard (Inno Setup) with desktop shortcuts and uninstaller |
-| **Standalone Portable ZIP** | `ChannelHarvest-Portable-v1.4.2.zip` | Zero installation — extract anywhere and run `ChannelHarvest.exe` |
+| **Windows Installer** (Recommended) | `ChannelHarvest-Setup-v1.4.3.exe` | Standard setup wizard (Inno Setup) with desktop shortcuts and uninstaller |
+| **Standalone Portable ZIP** | `ChannelHarvest-Portable-v1.4.3.zip` | Zero installation — extract anywhere and run `ChannelHarvest.exe` |
+| **macOS Apple Silicon DMG** | `ChannelHarvest-mac-arm64-v1.4.3.dmg` | Native Apple Silicon `Channel Harvest.app` bundle with refined macOS UI |
 
-Both packages are fully self-contained with bundled `runtime/` binaries (`ffmpeg.exe`, `ffprobe.exe`, `deno.exe`, `yt-dlp.exe`).
+All packages are self-contained with bundled `runtime/` binaries (`ffmpeg`, `ffprobe`, `deno`, `yt-dlp`).
+
+---
+
+## 🍎 macOS Installation & Gatekeeper Notice
+
+1. Open `ChannelHarvest-mac-arm64-v1.4.3.dmg` and drag **`Channel Harvest.app`** into **Applications**.
+2. Because the macOS app is ad-hoc signed without an Apple Developer ID certificate, macOS Gatekeeper may block the first launch (`"Channel Harvest.app" is damaged and can't be opened` or `cannot be verified`).
+3. To allow launch, run in Terminal:
+   ```bash
+   xattr -cr "/Applications/Channel Harvest.app"
+   ```
+   *(Or right-click `Channel Harvest.app` -> **Open**, or allow in **System Settings -> Privacy & Security**).*
+
+Verify the SHA-256 checksum on macOS:
+```bash
+shasum -a 256 ChannelHarvest-mac-arm64-v1.4.3.dmg
+```
 
 ---
 
@@ -118,8 +142,8 @@ Because Channel Harvest is an open-source tool and not signed with an expensive 
 You can verify the SHA-256 integrity hash of your downloaded file against `SHA256SUMS.txt` published on the GitHub Releases page:
 
 ```powershell
-Get-FileHash ChannelHarvest-Setup-v1.4.2.exe -Algorithm SHA256
-Get-FileHash ChannelHarvest-Portable-v1.4.2.zip -Algorithm SHA256
+Get-FileHash ChannelHarvest-Setup-v1.4.3.exe -Algorithm SHA256
+Get-FileHash ChannelHarvest-Portable-v1.4.3.zip -Algorithm SHA256
 ```
 
 ---
@@ -257,9 +281,23 @@ The script will automatically:
 2. Generate multi-resolution icons and PE metadata.
 3. Clean and freeze the application using PyInstaller.
 4. Deploy the `runtime/` folder into `dist/ChannelHarvest/`.
-5. Package `release/ChannelHarvest-Portable-v1.4.2.zip`.
-6. Compile `release/ChannelHarvest-Setup-v1.4.2.exe` using Inno Setup.
+5. Package `release/ChannelHarvest-Portable-v1.4.3.zip`.
+6. Compile `release/ChannelHarvest-Setup-v1.4.3.exe` using Inno Setup.
 7. Generate cryptographic SHA-256 hashes in `release/SHA256SUMS.txt`.
+
+### macOS (Apple Silicon arm64)
+```bash
+git clone https://github.com/jjsiew2014-art/ChannelHarvest.git
+cd "ChannelHarvest"
+python3 -m venv .venv_mac
+.venv_mac/bin/pip install -r requirements-mac.txt
+
+# Run from source (or double-click Launch_ChannelHarvest_Mac.command)
+.venv_mac/bin/python app.py
+
+# Build Channel Harvest.app & release/ChannelHarvest-mac-arm64-v1.4.3.dmg
+.venv_mac/bin/python build_mac.py
+```
 
 ---
 

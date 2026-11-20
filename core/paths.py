@@ -20,26 +20,29 @@ import types
 from pathlib import Path
 from typing import Optional, Set, Tuple, Union
 
+from core.os_compat import (
+    executable_name,
+    get_app_data_dir_candidates,
+    get_extra_binary_search_dirs,
+    get_protected_system_roots,
+    get_temp_dir_candidates,
+    is_macos,
+    is_windows,
+)
+
 
 def get_app_data_dir() -> Path:
     """
     Returns the application data directory:
-    %APPDATA%/ChannelHarvest on Windows.
+    - Windows: %APPDATA%/ChannelHarvest
+    - macOS:   ~/Library/Application Support/ChannelHarvest
     Creates the directory if it does not already exist.
     Seamlessly migrates existing configuration from legacy YouTubeChannelDownloader directory if present.
     """
-    app_data_env = os.environ.get("APPDATA")
-    if app_data_env:
-        base_dir = Path(app_data_env)
-    else:
-        # Fallback for systems without APPDATA variable set
-        base_dir = Path.home() / "AppData" / "Roaming"
-
-    app_dir = base_dir / "ChannelHarvest"
-    legacy_dir = base_dir / "YouTubeChannelDownloader"
+    app_dir, legacy_dir = get_app_data_dir_candidates()
 
     # Seamless migration from legacy folder
-    if not app_dir.exists() and legacy_dir.exists():
+    if legacy_dir is not None and not app_dir.exists() and legacy_dir.exists():
         try:
             shutil.copytree(legacy_dir, app_dir, dirs_exist_ok=True)
         except Exception:
@@ -71,8 +74,8 @@ def get_logs_dir() -> Path:
 
 def is_protected_system_dir(path: Optional[Union[str, Path]]) -> bool:
     """
-    Checks if a directory path represents a restricted Windows system directory
-    (e.g., C:\\Windows, C:\\Windows\\System32, C:\\Program Files, C:\\Program Files (x86))
+    Checks if a directory path represents a restricted OS system directory
+    (e.g., C:\\Windows, Program Files on Windows; /System, /Applications, .app/Contents on macOS)
     or is otherwise non-writable by a standard non-admin user.
     """
     if not path:
@@ -82,24 +85,7 @@ def is_protected_system_dir(path: Optional[Union[str, Path]]) -> bool:
     except Exception:
         return True
 
-    # 1. Check against Windows protected system roots
-    protected_roots = set()
-    for var in ("SystemRoot", "windir", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"):
-        val = os.environ.get(var)
-        if val:
-            try:
-                protected_roots.add(Path(val).resolve())
-            except Exception:
-                pass
-
-    # Common Windows system locations
-    for fb in (r"C:\Windows", r"C:\Windows\System32", r"C:\Windows\SysWOW64", r"C:\Program Files", r"C:\Program Files (x86)"):
-        fb_p = Path(fb)
-        if fb_p.exists():
-            try:
-                protected_roots.add(fb_p.resolve())
-            except Exception:
-                pass
+    protected_roots = get_protected_system_roots()
 
     for prot in protected_roots:
         try:
@@ -126,49 +112,18 @@ def get_temp_dir() -> Path:
     """
     Returns a dedicated, writable per-user temporary directory for Channel Harvest.
     Guaranteed:
-    - Never inside C:\\Windows, System32, or Program Files
+    - Never inside protected OS system directories
     - Writable by standard non-admin users
     - Created automatically if not present
     - Tested with a probe file before returning
     """
     candidates = []
-
-    # 1. Per-user Temp via %TEMP% or %TMP%
-    for env_var in ("TEMP", "TMP"):
-        val = os.environ.get(env_var)
-        if val:
-            try:
-                candidate = Path(val).resolve() / "ChannelHarvest"
-                if not is_protected_system_dir(candidate):
-                    candidates.append(candidate)
-            except Exception:
-                pass
-
-    # 2. %LOCALAPPDATA%/Temp/ChannelHarvest
-    local_app_data = os.environ.get("LOCALAPPDATA")
-    if local_app_data:
+    for raw_cand in get_temp_dir_candidates(get_app_data_dir()):
         try:
-            candidate = Path(local_app_data).resolve() / "Temp" / "ChannelHarvest"
-            if not is_protected_system_dir(candidate):
-                candidates.append(candidate)
+            if not is_protected_system_dir(raw_cand):
+                candidates.append(raw_cand)
         except Exception:
             pass
-
-    # 3. User home AppData/Local/Temp/ChannelHarvest
-    try:
-        candidate = Path.home() / "AppData" / "Local" / "Temp" / "ChannelHarvest"
-        if not is_protected_system_dir(candidate):
-            candidates.append(candidate)
-    except Exception:
-        pass
-
-    # 4. Roaming AppData temp (%APPDATA%/ChannelHarvest/temp)
-    try:
-        candidate = get_app_data_dir() / "temp"
-        if not is_protected_system_dir(candidate):
-            candidates.append(candidate)
-    except Exception:
-        pass
 
     for candidate in candidates:
         try:
@@ -288,9 +243,14 @@ def get_logo_file() -> Path:
 
 def get_app_icon_file() -> Path:
     """
-    Returns path to the Channel Harvest application .ico file.
-    Falls back to logo PNG if .ico is not found.
+    Returns path to the Channel Harvest application icon (.icns on macOS, .ico on Windows).
+    Falls back to logo PNG if native icon file is not found.
     """
+    if is_macos():
+        icns_path = get_resource_path("ChannelHarvest.icns")
+        if icns_path.exists():
+            return icns_path
+        return get_logo_file()
     ico_path = get_resource_path("ChannelHarvest.ico")
     if ico_path.exists():
         return ico_path
@@ -300,12 +260,21 @@ def get_app_icon_file() -> Path:
 def get_runtime_dir() -> Path:
     """
     Returns the path to the external runtime directory containing bundled binaries:
-    ffmpeg.exe, ffprobe.exe, yt-dlp.exe.
-    In frozen distribution: <app_dir>/runtime/
+    ffmpeg, ffprobe, yt-dlp, deno.
+    In frozen Windows distribution: <app_dir>/runtime/
+    In frozen macOS .app bundle: Contents/Resources/runtime/ (or Contents/MacOS/runtime/)
     In source execution: <project_root>/runtime/
     """
     if getattr(sys, "frozen", False):
-        base_dir = Path(sys.executable).resolve().parent
+        exe_dir = Path(sys.executable).resolve().parent
+        if is_macos() and exe_dir.name == "MacOS" and exe_dir.parent.name == "Contents":
+            res_runtime = exe_dir.parent / "Resources" / "runtime"
+            if res_runtime.exists():
+                return res_runtime
+            fw_runtime = exe_dir.parent / "Frameworks" / "runtime"
+            if fw_runtime.exists():
+                return fw_runtime
+        base_dir = exe_dir
     else:
         base_dir = Path(__file__).resolve().parent.parent
     return base_dir / "runtime"
@@ -313,9 +282,9 @@ def get_runtime_dir() -> Path:
 
 def get_user_runtime_dir() -> Path:
     """
-    Returns the path to the user-level runtime directory in %APPDATA%/ChannelHarvest/runtime.
-    Used for user-updated binaries (like yt-dlp.exe) when the system installation
-    (e.g., Program Files) is read-only.
+    Returns the path to the user-level runtime directory in user AppData / Application Support.
+    Used for user-updated binaries (like yt-dlp) when the system installation
+    (e.g., Program Files or /Applications/*.app) is read-only.
     """
     user_runtime = get_app_data_dir() / "runtime"
     user_runtime.mkdir(parents=True, exist_ok=True)
@@ -325,39 +294,54 @@ def get_user_runtime_dir() -> Path:
 def get_bundled_executable(name: str) -> Optional[Path]:
     """
     Searches for a binary executable in order of priority:
-    1. User AppData runtime (%APPDATA%/ChannelHarvest/runtime/<name>) - user-updated binaries
+    1. User runtime (<AppData>/ChannelHarvest/runtime/<name>) - user-updated binaries
     2. App installation runtime directory (<app_dir>/runtime/<name>)
     3. PyInstaller internal bundle directory (sys._MEIPASS/runtime/<name> or sys._MEIPASS/<name>)
+    Automatically normalizes '.exe' suffix for the active OS.
     Returns the Path if found and file exists, or None.
     """
-    candidates = [
-        get_user_runtime_dir() / name,
-        get_runtime_dir() / name,
-    ]
-    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
-        meipass = Path(sys._MEIPASS)
-        candidates.append(meipass / "runtime" / name)
-        candidates.append(meipass / name)
+    normalized_name = executable_name(name)
+    names_to_try = [normalized_name] if normalized_name == name else [normalized_name, name]
 
-    for candidate in candidates:
-        if candidate.is_file():
-            return candidate
+    candidate_dirs = [
+        get_user_runtime_dir(),
+        get_runtime_dir(),
+    ]
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        if is_macos() and exe_dir.name == "MacOS" and exe_dir.parent.name == "Contents":
+            candidate_dirs.append(exe_dir.parent / "Resources" / "runtime")
+            candidate_dirs.append(exe_dir / "runtime")
+        if hasattr(sys, "_MEIPASS"):
+            meipass = Path(sys._MEIPASS)
+            candidate_dirs.append(meipass / "runtime")
+            candidate_dirs.append(meipass)
+
+    for bin_name in names_to_try:
+        for d in candidate_dirs:
+            cand = d / bin_name
+            if cand.is_file():
+                return cand
     return None
 
 
 def get_deno_executable() -> Optional[Path]:
     """
-    Returns path to bundled or user-updated deno.exe.
-    Resolves seamlessly in development, PyInstaller onedir, and portable distributions.
+    Returns path to bundled, user-updated, or system deno executable.
+    Resolves seamlessly in development, PyInstaller onedir/.app, and portable distributions.
     """
-    deno_path = get_bundled_executable("deno.exe")
+    deno_name = executable_name("deno")
+    deno_path = get_bundled_executable(deno_name)
     if deno_path and deno_path.is_file():
         return deno_path
     deno_fallback = get_bundled_executable("deno")
     if deno_fallback and deno_fallback.is_file():
         return deno_fallback
-    # Check PATH as fallback
-    which_deno = shutil.which("deno.exe") or shutil.which("deno")
+    for extra_dir in get_extra_binary_search_dirs("deno"):
+        cand = extra_dir / deno_name
+        if cand.is_file():
+            return cand
+    which_deno = shutil.which(deno_name) or shutil.which("deno")
     if which_deno:
         return Path(which_deno)
     return None
@@ -365,14 +349,21 @@ def get_deno_executable() -> Optional[Path]:
 
 def get_ytdlp_binary_path() -> Optional[Path]:
     """
-    Returns path to bundled or user-updated yt-dlp.exe.
+    Returns path to bundled, user-updated, or system yt-dlp binary.
     """
-    ytdlp_path = get_bundled_executable("yt-dlp.exe")
-    if ytdlp_path and ytdlp_path.is_file():
-        return ytdlp_path
-    which_ytdlp = shutil.which("yt-dlp.exe") or shutil.which("yt-dlp")
-    if which_ytdlp:
-        return Path(which_ytdlp)
+    candidates_names = [executable_name("yt-dlp")]
+    if is_macos():
+        candidates_names.append("yt-dlp_macos")
+
+    for cname in candidates_names:
+        ytdlp_path = get_bundled_executable(cname)
+        if ytdlp_path and ytdlp_path.is_file():
+            return ytdlp_path
+
+    for cname in candidates_names:
+        which_ytdlp = shutil.which(cname)
+        if which_ytdlp:
+            return Path(which_ytdlp)
     return None
 
 
@@ -647,7 +638,7 @@ def calculate_safe_stem_length(
     component_budget = MAX_COMPONENT_LENGTH - fixed_overhead
 
     # Ceiling from standard Windows MAX_PATH (260 chars)
-    if target_dir is not None:
+    if target_dir is not None and is_windows():
         try:
             target_str = str(target_dir.resolve())
         except Exception:
@@ -894,7 +885,7 @@ def validate_output_path(
         except Exception:
             full_path_str = str(target_dir / filename)
 
-        if len(full_path_str) >= MAX_WINDOWS_PATH:
+        if is_windows() and len(full_path_str) >= MAX_WINDOWS_PATH:
             return False, f"Full path exceeds Windows MAX_PATH ({MAX_WINDOWS_PATH} characters, length={len(full_path_str)}): '{full_path_str}'"
 
     return True, None

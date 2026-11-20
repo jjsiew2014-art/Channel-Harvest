@@ -270,7 +270,8 @@ class SummaryDialog(QDialog):
                 return
 
         try:
-            os.startfile(str(folder_path.resolve()))
+            from core.os_compat import open_directory
+            open_directory(folder_path.resolve())
         except Exception as e:
             QMessageBox.warning(
                 self,

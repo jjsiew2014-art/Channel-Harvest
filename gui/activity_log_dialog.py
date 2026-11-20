@@ -27,7 +27,12 @@ from gui.styles import ThemeManager
 def get_activity_log_icon(color: Optional[str] = None) -> QIcon:
     """Returns a crisp SVG terminal / code log icon for the activity log button."""
     if color is None:
-        color = "#94a3b8" if ThemeManager.is_dark() else "#475569"
+        from core.os_compat import is_macos
+        if is_macos():
+            from gui.design_tokens import get_tokens
+            color = get_tokens(ThemeManager.is_dark()).colors.text_secondary
+        else:
+            color = "#94a3b8" if ThemeManager.is_dark() else "#475569"
 
     svg = f"""<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <polyline points="4 17 10 11 4 5"></polyline>
@@ -78,8 +83,13 @@ class ActivityLogDialog(QDialog):
         top_bar = QHBoxLayout()
         top_bar.setSpacing(8)
 
-        self.title_label = QLabel(tr("section_activity_log"))
-        self.title_label.setStyleSheet("font-size: 15px; font-weight: 700;")
+        from core.os_compat import is_macos
+        title_txt = tr("section_activity_log")
+        if is_macos():
+            from gui.mac_components import format_mac_section_title
+            title_txt = format_mac_section_title(title_txt)
+        self.title_label = QLabel(title_txt)
+        self.title_label.setStyleSheet("font-size: 15px; font-weight: 600;")
         top_bar.addWidget(self.title_label)
 
         top_bar.addStretch(1)
@@ -88,7 +98,8 @@ class ActivityLogDialog(QDialog):
         self.copy_btn.setObjectName("secondaryButton")
         self.copy_btn.setFixedHeight(28)
         self.copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.copy_btn.setStyleSheet("font-size: 12px; padding: 2px 12px;")
+        if not is_macos():
+            self.copy_btn.setStyleSheet("font-size: 12px; padding: 2px 12px;")
         self.copy_btn.clicked.connect(self._on_copy_clicked)
         top_bar.addWidget(self.copy_btn)
 
@@ -96,7 +107,8 @@ class ActivityLogDialog(QDialog):
         self.clear_btn.setObjectName("secondaryButton")
         self.clear_btn.setFixedHeight(28)
         self.clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.clear_btn.setStyleSheet("font-size: 12px; padding: 2px 12px;")
+        if not is_macos():
+            self.clear_btn.setStyleSheet("font-size: 12px; padding: 2px 12px;")
         self.clear_btn.clicked.connect(self.clear_log)
         top_bar.addWidget(self.clear_btn)
 
@@ -106,7 +118,8 @@ class ActivityLogDialog(QDialog):
         self.log_output = QPlainTextEdit()
         self.log_output.setReadOnly(True)
         self.log_output.setObjectName("dialogLogOutput")
-        font = QFont("Consolas", 10)
+        from core.os_compat import get_monospace_font_family
+        font = QFont(get_monospace_font_family(), 11 if is_macos() else 10)
         font.setStyleHint(QFont.StyleHint.Monospace)
         self.log_output.setFont(font)
         self.log_output.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
@@ -119,7 +132,9 @@ class ActivityLogDialog(QDialog):
         bottom_bar.setSpacing(8)
 
         self.status_hint = QLabel("")
-        self.status_hint.setStyleSheet("font-size: 11px; color: #64748b;")
+        self.status_hint.setObjectName("captionLabel")
+        if not is_macos():
+            self.status_hint.setStyleSheet("font-size: 11px; color: #64748b;")
         bottom_bar.addWidget(self.status_hint)
 
         bottom_bar.addStretch(1)
@@ -136,6 +151,11 @@ class ActivityLogDialog(QDialog):
 
     def _apply_text_edit_style(self) -> None:
         """Applies clean dark or light monospace styling to the log text area."""
+        from core.os_compat import is_macos
+        if is_macos():
+            # Uses centralized macOS stylesheet rules for QPlainTextEdit#dialogLogOutput
+            self.log_output.setStyleSheet("")
+            return
         if ThemeManager.is_dark():
             self.log_output.setStyleSheet("""
                 QPlainTextEdit#dialogLogOutput {
@@ -210,12 +230,17 @@ class ActivityLogDialog(QDialog):
         if scrollbar:
             scrollbar.setValue(scrollbar.maximum())
 
-    def _on_theme_changed(self, theme_name: str) -> None:
+    def _on_theme_changed(self, effective_theme: str = "", is_dark: Optional[bool] = None) -> None:
         self._apply_text_edit_style()
 
     def _on_language_changed(self, lang: str) -> None:
         self.setWindowTitle(tr("dialog_activity_log_title"))
-        self.title_label.setText(tr("section_activity_log"))
+        from core.os_compat import is_macos
+        title_txt = tr("section_activity_log")
+        if is_macos():
+            from gui.mac_components import format_mac_section_title
+            title_txt = format_mac_section_title(title_txt)
+        self.title_label.setText(title_txt)
         self.copy_btn.setText(tr("btn_copy_log"))
         self.clear_btn.setText(tr("clear_log"))
         self.close_btn.setText(tr("btn_close"))

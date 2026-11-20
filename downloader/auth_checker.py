@@ -17,14 +17,19 @@ import sys
 import tempfile
 import sqlite3
 import shutil
-import ctypes
-from ctypes import wintypes
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, Tuple, Set, List, Dict, Any
 
 from core.diagnostics import PrivacySanitizer
+from core.os_compat import (
+    get_browser_database_path as _pal_get_browser_database_path,
+    get_browser_profiles as _pal_get_browser_profiles,
+    is_browser_process_running as _pal_is_browser_process_running,
+    is_macos as _pal_is_macos,
+    is_process_elevated as _pal_is_process_elevated,
+)
 from core.paths import get_temp_dir
 from core.version import __version__
 
@@ -149,16 +154,11 @@ class AuthTestResult:
                 ytdlp_version = "Unknown"
 
         # Check process elevation
-        is_elevated = False
-        try:
-            if sys.platform == "win32":
-                is_elevated = ctypes.windll.shell32.IsUserAnAdmin() != 0
-        except Exception:
-            pass
-        elevation_str = "Elevated (Administrator)" if is_elevated else "Standard User (Not Elevated)"
+        is_elevated = _pal_is_process_elevated()
+        elevation_str = "Elevated (Administrator/Root)" if is_elevated else "Standard User (Not Elevated)"
 
         # User context (masked/sanitized)
-        user_name = os.environ.get("USERNAME", "Unknown")
+        user_name = os.environ.get("USERNAME") or os.environ.get("USER") or "Unknown"
         user_context = PrivacySanitizer.sanitize_message(f"User: {user_name}")
 
         tech_err = PrivacySanitizer.sanitize_message(self.technical_error or self.raw_error or "None")
@@ -201,168 +201,18 @@ class AuthTestResult:
 # =============================================================================
 
 def is_browser_process_running(browser_name: str) -> bool:
-    """Checks if executable processes for the target browser are currently running on Windows."""
-    if sys.platform != "win32":
-        return False
-
-    exe_targets = BROWSER_PROCESS_MAP.get(browser_name.lower(), [])
-    if not exe_targets:
-        return False
-
-    exe_targets_lower = {e.lower() for e in exe_targets}
-
-    # Use Toolhelp32 snapshot via ctypes for lightweight, 0-dependency check
-    TH32CS_SNAPPROCESS = 0x00000002
-
-    class PROCESSENTRY32W(ctypes.Structure):
-        _fields_ = [
-            ('dwSize', wintypes.DWORD),
-            ('cntUsage', wintypes.DWORD),
-            ('th32ProcessID', wintypes.DWORD),
-            ('th32DefaultHeapID', ctypes.c_size_t),
-            ('th32ModuleID', wintypes.DWORD),
-            ('cntThreads', wintypes.DWORD),
-            ('th32ParentProcessID', wintypes.DWORD),
-            ('pcPriClassBase', wintypes.LONG),
-            ('dwFlags', wintypes.DWORD),
-            ('szExeFile', ctypes.c_wchar * 260)
-        ]
-
-    try:
-        snap = ctypes.windll.kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
-        if snap == -1:
-            return False
-        entry = PROCESSENTRY32W()
-        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
-        found = False
-        if ctypes.windll.kernel32.Process32FirstW(snap, ctypes.byref(entry)):
-            while True:
-                if entry.szExeFile.lower() in exe_targets_lower:
-                    found = True
-                    break
-                if not ctypes.windll.kernel32.Process32NextW(snap, ctypes.byref(entry)):
-                    break
-        ctypes.windll.kernel32.CloseHandle(snap)
-        return found
-    except Exception:
-        return False
+    """Checks if executable processes for the target browser are currently running."""
+    return _pal_is_browser_process_running(browser_name)
 
 
 def get_browser_database_path(browser_name: str, profile: Optional[str] = None) -> Optional[Path]:
     """Locates the primary cookie database file for a supported browser."""
-    b_name = browser_name.lower().strip()
-    if sys.platform != "win32":
-        return None
-
-    appdata_local = os.environ.get("LOCALAPPDATA", "")
-    appdata_roaming = os.environ.get("APPDATA", "")
-
-    if b_name == "chrome":
-        root = Path(appdata_local) / "Google" / "Chrome" / "User Data"
-        prof = profile or "Default"
-        cand = root / prof / "Network" / "Cookies"
-        if cand.is_file():
-            return cand
-        cand_legacy = root / prof / "Cookies"
-        if cand_legacy.is_file():
-            return cand_legacy
-        return root
-
-    elif b_name == "edge":
-        root = Path(appdata_local) / "Microsoft" / "Edge" / "User Data"
-        prof = profile or "Default"
-        cand = root / prof / "Network" / "Cookies"
-        if cand.is_file():
-            return cand
-        cand_legacy = root / prof / "Cookies"
-        if cand_legacy.is_file():
-            return cand_legacy
-        return root
-
-    elif b_name == "brave":
-        root = Path(appdata_local) / "BraveSoftware" / "Brave-Browser" / "User Data"
-        prof = profile or "Default"
-        cand = root / prof / "Network" / "Cookies"
-        if cand.is_file():
-            return cand
-        cand_legacy = root / prof / "Cookies"
-        if cand_legacy.is_file():
-            return cand_legacy
-        return root
-
-    elif b_name == "opera":
-        root = Path(appdata_roaming) / "Opera Software" / "Opera Stable"
-        cand = root / "Network" / "Cookies"
-        if cand.is_file():
-            return cand
-        cand_legacy = root / "Cookies"
-        if cand_legacy.is_file():
-            return cand_legacy
-        return root
-
-    elif b_name == "vivaldi":
-        root = Path(appdata_local) / "Vivaldi" / "User Data"
-        prof = profile or "Default"
-        cand = root / prof / "Network" / "Cookies"
-        if cand.is_file():
-            return cand
-        cand_legacy = root / prof / "Cookies"
-        if cand_legacy.is_file():
-            return cand_legacy
-        return root
-
-    elif b_name == "firefox":
-        root = Path(appdata_roaming) / "Mozilla" / "Firefox" / "Profiles"
-        if root.is_dir():
-            for p in root.glob("*"):
-                cand = p / "cookies.sqlite"
-                if cand.is_file():
-                    return cand
-        return root
-
-    return None
+    return _pal_get_browser_database_path(browser_name, profile=profile)
 
 
 def get_browser_profiles(browser_name: str) -> List[str]:
-    """Discovers available user profiles for the specified browser on Windows."""
-    b_name = (browser_name or "").lower().strip()
-    if sys.platform != "win32":
-        return ["Default"]
-
-    appdata_local = os.environ.get("LOCALAPPDATA", "")
-    appdata_roaming = os.environ.get("APPDATA", "")
-    profiles = []
-
-    try:
-        user_data_path = None
-        if b_name == "chrome":
-            user_data_path = Path(appdata_local) / "Google" / "Chrome" / "User Data"
-        elif b_name == "edge":
-            user_data_path = Path(appdata_local) / "Microsoft" / "Edge" / "User Data"
-        elif b_name == "brave":
-            user_data_path = Path(appdata_local) / "BraveSoftware" / "Brave-Browser" / "User Data"
-        elif b_name == "vivaldi":
-            user_data_path = Path(appdata_local) / "Vivaldi" / "User Data"
-        elif b_name == "opera":
-            user_data_path = Path(appdata_roaming) / "Opera Software" / "Opera Stable"
-        elif b_name == "firefox":
-            ff_root = Path(appdata_roaming) / "Mozilla" / "Firefox" / "Profiles"
-            if ff_root.is_dir():
-                for p in sorted(ff_root.glob("*")):
-                    if p.is_dir() and (p / "cookies.sqlite").exists():
-                        profiles.append(p.name)
-            return profiles or ["Default"]
-
-        if user_data_path and user_data_path.is_dir():
-            if (user_data_path / "Default").is_dir():
-                profiles.append("Default")
-            for p in sorted(user_data_path.glob("Profile *")):
-                if p.is_dir():
-                    profiles.append(p.name)
-    except Exception:
-        pass
-
-    return profiles or ["Default"]
+    """Discovers available user profiles for the specified browser."""
+    return _pal_get_browser_profiles(browser_name)
 
 
 # =============================================================================
@@ -716,7 +566,7 @@ class AuthChecker:
                 profile_name=prof_name,
                 browser_running=running,
                 reason=f"No installation or user profile directory was found for {display_name} on this computer.",
-                suggested_action=f"Ensure {display_name} is installed and has been run under your Windows user account, or select 'Custom Cookie File (cookies.txt)' in Settings.",
+                suggested_action=f"Ensure {display_name} is installed and has been run under your user account, or select 'Custom Cookie File (cookies.txt)' in Settings.",
                 technical_error=f"Browser path does not exist: {db_path or 'None'}",
                 platform=platform,
             )
@@ -727,6 +577,22 @@ class AuthChecker:
         if db_path.is_file():
             is_locked, lock_err = cls._probe_database_lock(db_path)
             if is_locked:
+                if _pal_is_macos() and "operation not permitted" in (lock_err or "").lower():
+                    return AuthTestResult(
+                        success=False,
+                        stage=AuthStage.DATABASE_ACCESS,
+                        status_code=AuthStatusCode.COOKIE_DECRYPTION_FAILED,
+                        browser_name=display_name,
+                        profile_name=prof_name,
+                        browser_running=running,
+                        reason=f"macOS denied read access to {display_name}'s cookie database (Full Disk Access required).",
+                        suggested_action=(
+                            "Grant Full Disk Access to Channel Harvest in macOS System Settings -> Privacy & Security, "
+                            "or export cookies to a cookies.txt file."
+                        ),
+                        technical_error=lock_err,
+                        platform=platform,
+                    )
                 return AuthTestResult(
                     success=False,
                     stage=AuthStage.DATABASE_ACCESS,
@@ -746,6 +612,25 @@ class AuthChecker:
         jar, decrypt_err, is_abe, is_lock_err = cls._extract_browser_cookies(b_name, profile=prof_name)
 
         if is_lock_err:
+            if _pal_is_macos() and "operation not permitted" in decrypt_err.lower():
+                return AuthTestResult(
+                    success=False,
+                    stage=AuthStage.DATABASE_ACCESS,
+                    status_code=AuthStatusCode.COOKIE_DECRYPTION_FAILED,
+                    browser_name=display_name,
+                    profile_name=prof_name,
+                    browser_running=running,
+                    reason=(
+                        f"macOS blocked access to {display_name}'s cookie database (Full Disk Access required)."
+                    ),
+                    suggested_action=(
+                        f"Grant Full Disk Access to Channel Harvest in macOS System Settings -> Privacy & Security, "
+                        f"or export {'Douyin' if platform == 'douyin' else 'YouTube'} cookies as a cookies.txt file."
+                    ),
+                    technical_error=decrypt_err,
+                    platform=platform,
+                )
+            os_hint = "macOS" if _pal_is_macos() else "Windows"
             return AuthTestResult(
                 success=False,
                 stage=AuthStage.DATABASE_ACCESS,
@@ -753,7 +638,7 @@ class AuthChecker:
                 browser_name=display_name,
                 profile_name=prof_name,
                 browser_running=running,
-                reason=f"The {display_name} cookie database is locked by Windows while the browser is running.",
+                reason=f"The {display_name} cookie database is locked by {os_hint} while the browser is running.",
                 suggested_action=f"Completely close all {display_name} browser processes, or export cookies to a cookies.txt file.",
                 technical_error=decrypt_err,
                 platform=platform,
@@ -761,17 +646,31 @@ class AuthChecker:
 
         plat_name = "Douyin" if platform == "douyin" else "YouTube"
         if decrypt_err:
-            if "Failed to decrypt with DPAPI" in decrypt_err or is_abe:
-                reason_msg = (
-                    f"Channel Harvest could not decrypt the cookies stored by {display_name}. "
-                    f"Modern Chromium browsers (Chrome 127+, Edge, Brave) utilize App-Bound Encryption, "
-                    f"which protects browser cookies from access by external applications. "
-                    f"Your {plat_name} login may still be working normally in {display_name}."
-                )
-                suggested_msg = (
-                    f"Recommended solution: Export your {plat_name} cookies as a cookies.txt file "
-                    f"(using a browser extension such as 'Get cookies.txt LOCALLY') and select it under Custom Cookie File in Settings."
-                )
+            err_lower = decrypt_err.lower()
+            is_mac_keychain_err = _pal_is_macos() and any(
+                k in err_lower for k in ("keychain", "safe storage", "keyring", "binarycookies", "operation not permitted")
+            )
+            if "Failed to decrypt with DPAPI" in decrypt_err or is_abe or is_mac_keychain_err:
+                if is_mac_keychain_err:
+                    reason_msg = (
+                        f"Channel Harvest could not access or decrypt {display_name} cookies on macOS "
+                        f"(macOS Keychain authorization or Full Disk Access was denied)."
+                    )
+                    suggested_msg = (
+                        f"Click 'Allow' if macOS prompts for Keychain access, grant Full Disk Access for Safari if needed, "
+                        f"or export {plat_name} cookies as a cookies.txt file (recommended on macOS)."
+                    )
+                else:
+                    reason_msg = (
+                        f"Channel Harvest could not decrypt the cookies stored by {display_name}. "
+                        f"Modern Chromium browsers (Chrome 127+, Edge, Brave) utilize App-Bound Encryption, "
+                        f"which protects browser cookies from access by external applications. "
+                        f"Your {plat_name} login may still be working normally in {display_name}."
+                    )
+                    suggested_msg = (
+                        f"Recommended solution: Export your {plat_name} cookies as a cookies.txt file "
+                        f"(using a browser extension such as 'Get cookies.txt LOCALLY') and select it under Custom Cookie File in Settings."
+                    )
                 return AuthTestResult(
                     success=False,
                     stage=AuthStage.COOKIE_DECRYPTION,

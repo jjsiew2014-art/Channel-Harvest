@@ -1,0 +1,9 @@
+# Channel Harvest macOS (Apple Silicon / arm64) Dependencies
+# Install with: pip install -r requirements-mac.txt
+
+-r requirements.txt
+yt-dlp-ejs>=0.3.0
+curl_cffi>=0.10.0
+pyinstaller>=6.0.0
+pyobjc-core>=10.0; sys_platform == "darwin"
+pyobjc-framework-Cocoa>=10.0; sys_platform == "darwin"

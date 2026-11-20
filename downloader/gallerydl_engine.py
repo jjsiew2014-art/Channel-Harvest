@@ -130,7 +130,9 @@ class GalleryDlEngine:
             info = GalleryDlInfo()
 
             # 1. Check bundled executable via get_bundled_executable
-            bundled = get_bundled_executable("gallery-dl.exe")
+            from core.os_compat import executable_name
+            gdl_exe = executable_name("gallery-dl")
+            bundled = get_bundled_executable(gdl_exe)
             if bundled and bundled.is_file():
                 ver = cls._query_version([str(bundled)])
                 if ver:
@@ -141,7 +143,7 @@ class GalleryDlEngine:
                     return info
 
             # 2. Check system PATH
-            path_exe = shutil.which("gallery-dl.exe") or shutil.which("gallery-dl")
+            path_exe = shutil.which(gdl_exe) or shutil.which("gallery-dl")
             if path_exe:
                 ver = cls._query_version([path_exe])
                 if ver:

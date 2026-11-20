@@ -126,7 +126,9 @@ xref-*.html
 
 # Whitelist tracked repository logo & UI icons
 !Channel Harvest__Logo.png
+!Channel Harvest Screenshot.png
 !ChannelHarvest.ico
+ChannelHarvest.icns
 !gui/*.png
 !gui/*.ico
 !gui/*.svg
@@ -186,6 +188,7 @@ __pycache__/
 # Virtual Environments
 venv/
 .venv/
+.venv_mac/
 env/
 .env/
 ENV/

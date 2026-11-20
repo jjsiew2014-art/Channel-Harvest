@@ -80,6 +80,10 @@ class PrivacySanitizer:
         r"(?i)[a-z]:\\users\\[a-z0-9_.\-]+(?=\\)",
         re.IGNORECASE,
     )
+    # macOS user path sanitizer: /Users/username/... -> <UserPath>/...
+    _MAC_USER_PATH_PATTERN = re.compile(
+        r"/Users/[a-zA-Z0-9_.\-]+(?=/|$)",
+    )
 
     # Clean URL query parameters if they might contain signatures or tokens
     _URL_PARAM_PATTERN = re.compile(
@@ -100,6 +104,7 @@ class PrivacySanitizer:
 
         # 2. Mask private local filesystem user paths
         text = cls._USER_PATH_PATTERN.sub("<UserPath>", text)
+        text = cls._MAC_USER_PATH_PATTERN.sub("<UserPath>", text)
 
         # 3. Mask sensitive URL query parameters
         def _mask_url_params(match):

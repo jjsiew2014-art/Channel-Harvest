@@ -20,7 +20,7 @@ import re
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Optional, List
+from typing import Optional, List, Any, Dict
 
 ANSI_ESCAPE_RE = re.compile(r'\x1b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])')
 
@@ -98,22 +98,41 @@ from gui.taskbar_progress import TaskbarProgressManager
 from core.diagnostics import ErrorTracker
 
 
-def get_action_icon(action: str, color: Optional[str] = None) -> QIcon:
+def get_action_icon(action: str, color: Optional[str] = None, enabled: bool = True) -> QIcon:
     """Generates crisp vector SVG icons for download action bar buttons."""
     is_dark = ThemeManager.is_dark()
     if color is None:
-        if action == "download":
-            color = "#ffffff"
-        elif action == "pause":
-            color = "#fde68a" if is_dark else "#92400e"
-        elif action == "resume":
-            color = "#86efac" if is_dark else "#166534"
-        elif action == "cancel":
-            color = "#fca5a5" if is_dark else "#991b1b"
-        elif action in ("folder", "open_folder"):
-            color = "#f1f5f9" if is_dark else "#334155"
+        from core.os_compat import is_macos
+        if is_macos():
+            from gui.design_tokens import get_tokens
+            c = get_tokens(is_dark).colors
+            if action == "download":
+                color = "#ffffff" if enabled else c.accent_disabled_text
+            elif not enabled:
+                color = c.text_disabled
+            elif action == "pause":
+                color = c.warning
+            elif action == "resume":
+                color = c.success
+            elif action == "cancel":
+                color = c.error
+            elif action in ("folder", "open_folder"):
+                color = c.text_primary
+            else:
+                color = c.text_primary
         else:
-            color = "#ffffff"
+            if action == "download":
+                color = "#ffffff"
+            elif action == "pause":
+                color = "#fde68a" if is_dark else "#92400e"
+            elif action == "resume":
+                color = "#86efac" if is_dark else "#166534"
+            elif action == "cancel":
+                color = "#fca5a5" if is_dark else "#991b1b"
+            elif action in ("folder", "open_folder"):
+                color = "#f1f5f9" if is_dark else "#334155"
+            else:
+                color = "#ffffff"
 
     svgs = {
         "download": f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
@@ -278,11 +297,10 @@ class MainWindow(QMainWindow):
         saved_w = self.settings_manager.get("window_width", default_w)
         saved_h = self.settings_manager.get("window_height", default_h)
 
-        # If previous saved dimensions are smaller than optimal defaults, upgrade them
-        # so all content is fully visible on startup without scrolling
-        if saved_w < default_w:
+        # If previous saved dimensions are smaller than usable minimums, clamp them safely
+        if saved_w < 740:
             saved_w = default_w
-        if saved_h < default_h:
+        if saved_h < 540:
             saved_h = default_h
 
         # Ensure window doesn't exceed current monitor available geometry
@@ -309,9 +327,10 @@ class MainWindow(QMainWindow):
             pass
 
         self._loading_settings = True
-        # System Tray Icon for native Windows notifications
+        # System Tray Icon for native Windows notifications (not shown in macOS menu bar)
+        from core.os_compat import is_macos
         self.tray_icon = None
-        if QSystemTrayIcon.isSystemTrayAvailable():
+        if not is_macos() and QSystemTrayIcon.isSystemTrayAvailable():
             try:
                 self.tray_icon = QSystemTrayIcon(self)
                 icon_file = get_app_icon_file() if get_app_icon_file().exists() else get_logo_file()
@@ -346,7 +365,16 @@ class MainWindow(QMainWindow):
         self._check_ytdlp_updates_silent()
 
     def _init_ui(self) -> None:
-        """Initializes and arranges all UI sections in responsive layouts."""
+        """Initializes and arranges all UI sections using OS-appropriate ergonomics."""
+        from core.os_compat import is_macos
+        if is_macos():
+            from gui.views.mac_main_window import build_macos_main_window_ui
+            build_macos_main_window_ui(self)
+            return
+        self._build_windows_ui()
+
+    def _build_windows_ui(self) -> None:
+        """Builds the classic Windows vertical 4-card desktop layout."""
         # Scroll area allows the window to shrink smoothly on any screen resolution
         scroll_area = QScrollArea(self)
         scroll_area.setWidgetResizable(True)
@@ -392,6 +420,26 @@ class MainWindow(QMainWindow):
         self.setStatusBar(self.status_bar)
         self.status_bar.showMessage(tr("status_ready"))
 
+    def _create_header_utility_buttons(self) -> None:
+        """Creates Activity Log and Settings icon buttons shared across Windows & macOS layouts."""
+        self.activity_log_btn = QPushButton()
+        self.activity_log_btn.setObjectName("activityLogButton")
+        self.activity_log_btn.setIcon(get_activity_log_icon())
+        self.activity_log_btn.setIconSize(QSize(16, 16))
+        self.activity_log_btn.setToolTip(tr("btn_activity_log_tooltip"))
+        self.activity_log_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.activity_log_btn.setFixedSize(34, 34)
+        self.activity_log_btn.clicked.connect(self._on_activity_log_clicked)
+
+        self.settings_btn = QPushButton()
+        self.settings_btn.setObjectName("settingsButton")
+        self.settings_btn.setIcon(get_settings_icon())
+        self.settings_btn.setIconSize(QSize(16, 16))
+        self.settings_btn.setToolTip("Settings")
+        self.settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.settings_btn.setFixedSize(34, 34)
+        self.settings_btn.clicked.connect(self._on_settings_clicked)
+
     def _create_header_section(self) -> QHBoxLayout:
         """Creates the clean application header with branding, subtitle, and settings button."""
         layout = QHBoxLayout()
@@ -435,51 +483,17 @@ class MainWindow(QMainWindow):
         brand_layout.addLayout(title_box)
         layout.addLayout(brand_layout, stretch=1)
 
-        # 3. Activity Log Button (Top-Right, left of Settings)
-        self.activity_log_btn = QPushButton()
-        self.activity_log_btn.setObjectName("activityLogButton")
-        self.activity_log_btn.setIcon(get_activity_log_icon())
-        self.activity_log_btn.setIconSize(QSize(16, 16))
-        self.activity_log_btn.setToolTip(tr("btn_activity_log_tooltip"))
-        self.activity_log_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.activity_log_btn.setFixedSize(34, 34)
-        self.activity_log_btn.clicked.connect(self._on_activity_log_clicked)
+        # 3 & 4. Activity Log & Settings Buttons
+        self._create_header_utility_buttons()
         layout.addWidget(self.activity_log_btn)
-
-        # 4. Settings Icon Button (Top-Right)
-        self.settings_btn = QPushButton()
-        self.settings_btn.setObjectName("settingsButton")
-        self.settings_btn.setIcon(get_settings_icon())
-        self.settings_btn.setIconSize(QSize(16, 16))
-        self.settings_btn.setToolTip("Settings")
-        self.settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.settings_btn.setFixedSize(34, 34)
-        self.settings_btn.clicked.connect(self._on_settings_clicked)
         layout.addWidget(self.settings_btn)
 
         return layout
 
-    def _create_url_section(self) -> QGroupBox:
-        """Creates the media link input and platform selection section."""
-        self.url_group = QGroupBox("YOUTUBE LINK")
-        self.url_group.setObjectName("urlGroupBox")
-        layout = QVBoxLayout(self.url_group)
-        layout.setContentsMargins(14, 6, 14, 6)
-        layout.setSpacing(4)
-
-        header_layout = QHBoxLayout()
-        header_layout.setContentsMargins(0, 0, 0, 0)
-
-        self.url_label = QLabel("YouTube Channel / Playlist URL")
-        self.url_label.setStyleSheet("font-weight: 600; font-size: 13px;")
-        header_layout.addWidget(self.url_label, stretch=1)
-
-        platform_layout = QHBoxLayout()
-        platform_layout.setSpacing(6)
-
+    def _create_platform_selector(self) -> None:
+        """Creates platform label and selector combo box."""
         self.platform_label = QLabel(tr("platform_label"))
         self.platform_label.setStyleSheet("font-weight: 600; font-size: 12px; color: #888888;")
-        platform_layout.addWidget(self.platform_label)
 
         self.platform_combo = QComboBox()
         self.platform_combo.setObjectName("platformCombo")
@@ -496,13 +510,11 @@ class MainWindow(QMainWindow):
         self.platform_combo.addItem(tr("platform_rednote"), "rednote")
         self._update_platform_combo_availability()
         self.platform_combo.currentIndexChanged.connect(self._on_platform_changed)
-        platform_layout.addWidget(self.platform_combo)
 
-        header_layout.addLayout(platform_layout)
-        layout.addLayout(header_layout)
-
-        input_layout = QHBoxLayout()
-        input_layout.setSpacing(10)
+    def _create_url_controls(self) -> None:
+        """Creates URL label, PasteAwareLineEdit, scan spinner, and Scan button."""
+        self.url_label = QLabel("YouTube Channel / Playlist URL")
+        self.url_label.setStyleSheet("font-weight: 600; font-size: 13px;")
 
         self.url_input = PasteAwareLineEdit()
         self.url_input.setPlaceholderText("https://www.youtube.com/@channel or playlist URL")
@@ -511,31 +523,50 @@ class MainWindow(QMainWindow):
         self.url_input.returnPressed.connect(self._on_scan_clicked)
         self.url_input.textChanged.connect(self._on_url_text_changed)
         self.url_input.pasted.connect(self._on_url_pasted)
-        input_layout.addWidget(self.url_input, stretch=1)
 
         self.scan_spinner = CircularProgressIndicator(parent=self, size=24)
         self.scan_spinner.setVisible(False)
-        input_layout.addWidget(self.scan_spinner, alignment=Qt.AlignmentFlag.AlignCenter)
 
         self.scan_btn = QPushButton("Scan Channel")
         self.scan_btn.setObjectName("scanButton")
         self.scan_btn.setMinimumHeight(34)
         self.scan_btn.setMinimumWidth(120)
         self.scan_btn.clicked.connect(self._on_scan_clicked)
+
+    def _create_url_section(self) -> QGroupBox:
+        """Creates the media link input and platform selection section."""
+        self.url_group = QGroupBox("YOUTUBE LINK")
+        self.url_group.setObjectName("urlGroupBox")
+        layout = QVBoxLayout(self.url_group)
+        layout.setContentsMargins(14, 6, 14, 6)
+        layout.setSpacing(4)
+
+        self._create_platform_selector()
+        self._create_url_controls()
+
+        header_layout = QHBoxLayout()
+        header_layout.setContentsMargins(0, 0, 0, 0)
+        header_layout.addWidget(self.url_label, stretch=1)
+
+        platform_layout = QHBoxLayout()
+        platform_layout.setSpacing(6)
+        platform_layout.addWidget(self.platform_label)
+        platform_layout.addWidget(self.platform_combo)
+
+        header_layout.addLayout(platform_layout)
+        layout.addLayout(header_layout)
+
+        input_layout = QHBoxLayout()
+        input_layout.setSpacing(10)
+        input_layout.addWidget(self.url_input, stretch=1)
+        input_layout.addWidget(self.scan_spinner, alignment=Qt.AlignmentFlag.AlignCenter)
         input_layout.addWidget(self.scan_btn)
 
         layout.addLayout(input_layout)
         return self.url_group
 
-    def _create_video_list_section(self) -> QGroupBox:
-        """Creates the available videos list table (primary workspace)."""
-        self.video_group = QGroupBox(tr("section_available_media"))
-        self.video_group.setObjectName("videosGroupBox")
-        layout = QVBoxLayout(self.video_group)
-        layout.setContentsMargins(14, 12, 14, 12)
-        layout.setSpacing(6)
-
-        # Source Title Row (Header card directly above the video table)
+    def _create_video_list_widgets(self) -> None:
+        """Creates source title card and VideoTableWidget shared across layouts."""
         self.source_title_card = QFrame()
         self.source_title_card.setObjectName("sourceTitleCard")
         st_layout = QHBoxLayout(self.source_title_card)
@@ -555,11 +586,20 @@ class MainWindow(QMainWindow):
         self.source_title_value.setProperty("isPlaceholder", "true")
         st_layout.addWidget(self.source_title_value, 1)
 
-        layout.addWidget(self.source_title_card)
-
         self.video_table = VideoTableWidget()
         self.video_table.selection_changed.connect(self._on_selection_changed)
         self.video_table.table_cleared.connect(self._on_table_cleared)
+
+    def _create_video_list_section(self) -> QGroupBox:
+        """Creates the available videos list table (primary workspace)."""
+        self.video_group = QGroupBox(tr("section_available_media"))
+        self.video_group.setObjectName("videosGroupBox")
+        layout = QVBoxLayout(self.video_group)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(6)
+
+        self._create_video_list_widgets()
+        layout.addWidget(self.source_title_card)
         layout.addWidget(self.video_table)
 
         return self.video_group
@@ -605,43 +645,47 @@ class MainWindow(QMainWindow):
                 if item:
                     item.setEnabled(True)
 
-    def _create_settings_section(self) -> QGroupBox:
-        """Creates mode, format, quality, bitrate, folder, and download options with internal action bar."""
-        self.download_group = QGroupBox("DOWNLOAD OPTION")
-        self.download_group.setObjectName("downloadGroupBox")
-        main_layout = QVBoxLayout(self.download_group)
-        main_layout.setContentsMargins(14, 8, 14, 8)
-        main_layout.setSpacing(6)
-
-        # -----------------------------------------------------------------
-        # 1. Destination Bar (Save to: [ Path ] [ Browse... ])
-        # -----------------------------------------------------------------
-        dest_layout = QHBoxLayout()
-        dest_layout.setSpacing(8)
-
+    def _create_destination_bar(self) -> QHBoxLayout:
+        """Creates the 'Save to: [ Path ] [ Browse... ]' destination bar."""
+        from core.os_compat import is_macos
         self.folder_prefix = QLabel("Save to:")
-        self.folder_prefix.setStyleSheet("font-weight: 600; font-size: 12px;")
         self.folder_input = QLineEdit()
-        self.folder_input.setMinimumHeight(32)
         self.folder_input.textChanged.connect(self._on_setting_changed)
         self.browse_btn = QPushButton("Browse...")
         self.browse_btn.setObjectName("secondaryButton")
+        self.browse_btn.clicked.connect(self._on_browse_clicked)
+
+        if is_macos():
+            self.folder_prefix.setObjectName("formLabel")
+            self.folder_input.setMinimumHeight(30)
+            self.browse_btn.setMinimumHeight(30)
+            self.browse_btn.setFixedWidth(84)
+            dest_layout = QVBoxLayout()
+            dest_layout.setContentsMargins(0, 0, 0, 0)
+            dest_layout.setSpacing(5)
+            dest_layout.addWidget(self.folder_prefix)
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(8)
+            row.addWidget(self.folder_input, stretch=1)
+            row.addWidget(self.browse_btn)
+            dest_layout.addLayout(row)
+            return dest_layout
+
+        dest_layout = QHBoxLayout()
+        dest_layout.setSpacing(8)
+        self.folder_prefix.setStyleSheet("font-weight: 600; font-size: 12px;")
+        self.folder_input.setMinimumHeight(32)
         self.browse_btn.setMinimumHeight(32)
         self.browse_btn.setFixedWidth(90)
-        self.browse_btn.clicked.connect(self._on_browse_clicked)
 
         dest_layout.addWidget(self.folder_prefix)
         dest_layout.addWidget(self.folder_input, stretch=1)
         dest_layout.addWidget(self.browse_btn)
-        main_layout.addLayout(dest_layout)
+        return dest_layout
 
-        # -----------------------------------------------------------------
-        # 2. 3-Column Sub-Panels (MEDIA | ADDITIONAL ASSETS | FILE ORGANIZATION)
-        # -----------------------------------------------------------------
-        columns_layout = QHBoxLayout()
-        columns_layout.setSpacing(10)
-
-        # Column 1: MEDIA
+    def _create_media_card(self) -> QFrame:
+        """Creates the MEDIA settings card shared between Windows and macOS Inspector."""
         media_card = QFrame()
         media_card.setObjectName("subSectionCard")
         media_layout = QVBoxLayout(media_card)
@@ -785,9 +829,10 @@ class MainWindow(QMainWindow):
         media_layout.addWidget(self.preserve_original_images_cb)
 
         media_layout.addStretch(1)
-        columns_layout.addWidget(media_card, stretch=8)
+        return media_card
 
-        # Column 3: ADDITIONAL ASSETS
+    def _create_assets_card(self) -> QFrame:
+        """Creates the ADDITIONAL ASSETS settings card shared between Windows and macOS Inspector."""
         assets_card = QFrame()
         assets_card.setObjectName("subSectionCard")
         assets_layout = QVBoxLayout(assets_card)
@@ -804,17 +849,13 @@ class MainWindow(QMainWindow):
 
         # Row 0: Checkbox Headers (Subtitles & Thumbnail)
         self.subtitles_cb = QCheckBox("Subtitles")
-        self.subtitles_cb.setStyleSheet("font-weight: 600;")
         self.subtitles_cb.setChecked(False)
         self.subtitles_cb.toggled.connect(self._on_subtitles_toggled)
-        assets_grid.addWidget(self.subtitles_cb, 0, 0)
 
         self.thumbnail_cb = QCheckBox("Download thumbnail")
-        self.thumbnail_cb.setStyleSheet("font-weight: 600;")
         self.thumbnail_cb.setChecked(False)
         self.thumbnail_cb.setToolTip("Download the video's YouTube thumbnail as a separate image file.")
         self.thumbnail_cb.toggled.connect(self._on_thumbnail_toggled)
-        assets_grid.addWidget(self.thumbnail_cb, 0, 1)
 
         # Row 1 & 2: Subtitle Source & Thumbnail Format
         self.sub_source_label = QLabel("Source")
@@ -828,8 +869,6 @@ class MainWindow(QMainWindow):
             self.sub_source_combo.addItem(I18nManager.get_sub_source_label(src), src)
         self.sub_source_combo.setMinimumHeight(28)
         self.sub_source_combo.currentIndexChanged.connect(self._on_setting_changed)
-        assets_grid.addWidget(self.sub_source_label, 1, 0)
-        assets_grid.addWidget(self.sub_source_combo, 2, 0)
 
         self.thumb_format_label = QLabel("Thumbnail Format")
         self.thumb_format_label.setObjectName("formLabel")
@@ -845,8 +884,6 @@ class MainWindow(QMainWindow):
         self.thumb_format_combo.setEnabled(False)
         self.thumb_format_combo.setToolTip("Format for saved thumbnail image.")
         self.thumb_format_combo.currentIndexChanged.connect(self._on_setting_changed)
-        assets_grid.addWidget(self.thumb_format_label, 1, 1)
-        assets_grid.addWidget(self.thumb_format_combo, 2, 1)
 
         # Row 3 & 4: Subtitle Language
         self.sub_lang_label = QLabel("Language")
@@ -863,8 +900,6 @@ class MainWindow(QMainWindow):
             self.sub_lang_combo.addItem(I18nManager.get_sub_lang_label(slang), slang)
         self.sub_lang_combo.setMinimumHeight(28)
         self.sub_lang_combo.currentIndexChanged.connect(self._on_setting_changed)
-        assets_grid.addWidget(self.sub_lang_label, 3, 0)
-        assets_grid.addWidget(self.sub_lang_combo, 4, 0)
 
         # Row 5 & 6: Subtitle Format
         self.sub_format_label = QLabel("Subtitle Format")
@@ -873,21 +908,19 @@ class MainWindow(QMainWindow):
         self.sub_format_combo.addItem("SRT", "SRT")
         self.sub_format_combo.setMinimumHeight(28)
         self.sub_format_combo.currentIndexChanged.connect(self._on_setting_changed)
-        assets_grid.addWidget(self.sub_format_label, 5, 0)
-        assets_grid.addWidget(self.sub_format_combo, 6, 0)
 
-        # Right side: Cover Art & Information files container (Rows 3 to 6)
-        right_bottom_layout = QVBoxLayout()
-        right_bottom_layout.setSpacing(4)
-        right_bottom_layout.setContentsMargins(0, 4, 0, 0)
-
-        # Download Cover Art container (Checkbox + pixel dimensions underneath)
-        self.cover_container = QVBoxLayout()
-        self.cover_container.setSpacing(1)
-        self.cover_container.setContentsMargins(0, 0, 0, 2)
+        # Download Cover Art container
+        from core.os_compat import is_macos
+        if is_macos():
+            self.cover_container = QHBoxLayout()
+            self.cover_container.setSpacing(8)
+            self.cover_container.setContentsMargins(0, 0, 0, 0)
+        else:
+            self.cover_container = QVBoxLayout()
+            self.cover_container.setSpacing(2)
+            self.cover_container.setContentsMargins(0, 0, 0, 2)
 
         self.cover_art_cb = QCheckBox(tr("cb_download_cover_art"))
-        self.cover_art_cb.setStyleSheet("font-weight: 600;")
         self.cover_art_cb.setChecked(False)
         self.cover_art_cb.setEnabled(False)
         self.cover_art_cb.setToolTip(tr("tooltip_download_cover_art"))
@@ -895,11 +928,12 @@ class MainWindow(QMainWindow):
         self.cover_container.addWidget(self.cover_art_cb)
 
         self.cover_art_dims_label = QLabel("")
-        self.cover_art_dims_label.setStyleSheet("color: #888888; font-size: 11px; margin-left: 20px;")
+        self.cover_art_dims_label.setObjectName("captionLabel")
         self.cover_art_dims_label.setVisible(False)
+        if is_macos():
+            self.cover_container.addStretch(1)
+            self.cover_art_dims_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.cover_container.addWidget(self.cover_art_dims_label)
-
-        right_bottom_layout.addLayout(self.cover_container)
 
         # Information files grouped container
         info_container = QVBoxLayout()
@@ -933,20 +967,79 @@ class MainWindow(QMainWindow):
         self.download_lrc_cb.setToolTip(tr("tooltip_download_lrc_lyrics"))
         self.download_lrc_cb.stateChanged.connect(self._on_setting_changed)
         info_container.addWidget(self.download_lrc_cb)
-        info_container.addStretch(1)
 
-        right_bottom_layout.addLayout(info_container)
+        if is_macos():
+            self.thumb_format_label.setVisible(False)
+            self.thumb_format_combo.setVisible(False)
+            self.cover_art_dims_label.setStyleSheet("")
+            self.info_header.setVisible(False)
 
-        assets_grid.addLayout(right_bottom_layout, 3, 1, 4, 1)
+            sub_font = self.subtitles_cb.font()
+            sub_font.setWeight(QFont.Weight.DemiBold)
+            self.subtitles_cb.setFont(sub_font)
+            assets_layout.addWidget(self.subtitles_cb)
 
-        assets_grid.setColumnStretch(0, 1)
-        assets_grid.setColumnStretch(1, 1)
+            sub_opts_grid = QGridLayout()
+            sub_opts_grid.setHorizontalSpacing(10)
+            sub_opts_grid.setVerticalSpacing(4)
+            sub_opts_grid.addWidget(self.sub_source_label, 0, 0)
+            sub_opts_grid.addWidget(self.sub_lang_label, 0, 1)
+            sub_opts_grid.addWidget(self.sub_source_combo, 1, 0)
+            sub_opts_grid.addWidget(self.sub_lang_combo, 1, 1)
+            sub_opts_grid.addWidget(self.sub_format_label, 2, 0)
+            sub_opts_grid.addWidget(self.sub_format_combo, 3, 0, 1, 2)
+            sub_opts_grid.setColumnStretch(0, 1)
+            sub_opts_grid.setColumnStretch(1, 1)
+            assets_layout.addLayout(sub_opts_grid)
 
-        assets_layout.addLayout(assets_grid)
+            div1 = QFrame()
+            div1.setObjectName("cardInnerDivider")
+            div1.setFrameShape(QFrame.Shape.HLine)
+            div1.setFixedHeight(1)
+            assets_layout.addSpacing(4)
+            assets_layout.addWidget(div1)
+            assets_layout.addSpacing(2)
+
+            assets_layout.addWidget(self.thumbnail_cb)
+            assets_layout.addLayout(self.cover_container)
+            assets_layout.addWidget(self.save_desc_cb)
+            assets_layout.addWidget(self.save_meta_cb)
+            assets_layout.addWidget(self.save_chapters_cb)
+            assets_layout.addWidget(self.download_lrc_cb)
+        else:
+            self.subtitles_cb.setStyleSheet("font-weight: 600;")
+            self.thumbnail_cb.setStyleSheet("font-weight: 600;")
+            self.cover_art_cb.setStyleSheet("font-weight: 600;")
+            self.cover_art_dims_label.setStyleSheet("color: #888888; font-size: 11px; margin-left: 20px;")
+
+            assets_grid.addWidget(self.subtitles_cb, 0, 0)
+            assets_grid.addWidget(self.thumbnail_cb, 0, 1)
+            assets_grid.addWidget(self.sub_source_label, 1, 0)
+            assets_grid.addWidget(self.sub_source_combo, 2, 0)
+            assets_grid.addWidget(self.thumb_format_label, 1, 1)
+            assets_grid.addWidget(self.thumb_format_combo, 2, 1)
+            assets_grid.addWidget(self.sub_lang_label, 3, 0)
+            assets_grid.addWidget(self.sub_lang_combo, 4, 0)
+            assets_grid.addWidget(self.sub_format_label, 5, 0)
+            assets_grid.addWidget(self.sub_format_combo, 6, 0)
+
+            right_bottom_layout = QVBoxLayout()
+            right_bottom_layout.setSpacing(4)
+            right_bottom_layout.setContentsMargins(0, 4, 0, 0)
+            right_bottom_layout.addLayout(self.cover_container)
+            info_container.addStretch(1)
+            right_bottom_layout.addLayout(info_container)
+            assets_grid.addLayout(right_bottom_layout, 3, 1, 4, 1)
+
+            assets_grid.setColumnStretch(0, 1)
+            assets_grid.setColumnStretch(1, 1)
+            assets_layout.addLayout(assets_grid)
+
         assets_layout.addStretch(1)
-        columns_layout.addWidget(assets_card, stretch=8)
+        return assets_card
 
-        # Column 3: FILE ORGANIZATION
+    def _create_org_card(self) -> QFrame:
+        """Creates the FILE ORGANIZATION settings card shared between Windows and macOS Inspector."""
         org_card = QFrame()
         org_card.setObjectName("subSectionCard")
         org_layout = QVBoxLayout(org_card)
@@ -1023,18 +1116,10 @@ class MainWindow(QMainWindow):
         self.unique_filename_input = self.unique_folder_input
 
         org_layout.addStretch(1)
-        # Column 3: FILE ORGANIZATION returns to its original direct position in columns_layout
-        columns_layout.addWidget(org_card, stretch=7)
+        return org_card
 
-        main_layout.addLayout(columns_layout)
-
-        # -----------------------------------------------------------------
-        # 3. Full-Width Download Action Bar (INSIDE DOWNLOAD OPTION)
-        # -----------------------------------------------------------------
-        action_layout = QHBoxLayout()
-        action_layout.setSpacing(8)
-        action_layout.setContentsMargins(0, 2, 0, 0)
-
+    def _create_action_buttons(self) -> None:
+        """Creates primary and secondary queue action buttons shared between Windows & macOS."""
         # 1. Primary Action Button: Start Download
         self.download_btn = QPushButton("Start Download")
         self.download_btn.setObjectName("downloadButton")
@@ -1077,10 +1162,30 @@ class MainWindow(QMainWindow):
         self.open_folder_btn.setIconSize(QSize(16, 16))
         self.open_folder_btn.setFixedHeight(40)
         self.open_folder_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.open_folder_btn.setToolTip("Open destination directory in Windows Explorer")
+        self.open_folder_btn.setToolTip("Open destination directory")
         self.open_folder_btn.clicked.connect(self._on_open_folder_clicked)
 
-        # Action Bar workflow order: Open Folder, Pause, Resume, Cancel, Start Download
+    def _create_settings_section(self) -> QGroupBox:
+        """Creates mode, format, quality, bitrate, folder, and download options with internal action bar."""
+        self.download_group = QGroupBox("DOWNLOAD OPTION")
+        self.download_group.setObjectName("downloadGroupBox")
+        main_layout = QVBoxLayout(self.download_group)
+        main_layout.setContentsMargins(14, 8, 14, 8)
+        main_layout.setSpacing(6)
+
+        main_layout.addLayout(self._create_destination_bar())
+
+        columns_layout = QHBoxLayout()
+        columns_layout.setSpacing(10)
+        columns_layout.addWidget(self._create_media_card(), stretch=8)
+        columns_layout.addWidget(self._create_assets_card(), stretch=8)
+        columns_layout.addWidget(self._create_org_card(), stretch=7)
+        main_layout.addLayout(columns_layout)
+
+        self._create_action_buttons()
+        action_layout = QHBoxLayout()
+        action_layout.setSpacing(8)
+        action_layout.setContentsMargins(0, 2, 0, 0)
         action_layout.addWidget(self.open_folder_btn, stretch=13)
         action_layout.addWidget(self.pause_btn, stretch=10)
         action_layout.addWidget(self.resume_btn, stretch=10)
@@ -1090,6 +1195,49 @@ class MainWindow(QMainWindow):
         main_layout.addLayout(action_layout)
         return self.download_group
 
+    def _create_progress_widgets(self) -> None:
+        """Creates progress bars and telemetry labels shared across Windows and macOS."""
+        from core.os_compat import get_monospace_font_css, is_macos
+        mono_css = get_monospace_font_css()
+
+        self.current_video_label = ElidedLabel("Current Media: None")
+        self.current_video_label.setStyleSheet("font-weight: 600; font-size: 13px;")
+
+        self.item_stats_label = QLabel("0 MB / 0 MB")
+        self.item_stats_label.setObjectName("monoLabel")
+        self.item_stats_label.setStyleSheet(f"font-size: 11px; font-family: {mono_css};")
+
+        self.current_progress_bar = QProgressBar()
+        self.current_progress_bar.setFixedHeight(6 if is_macos() else 14)
+        self.current_progress_bar.setRange(0, 100)
+        self.current_progress_bar.setValue(0)
+        self.current_progress_bar.setFormat("%p%")
+        if is_macos():
+            self.current_progress_bar.setTextVisible(False)
+
+        self.queue_label = QLabel("Overall Progress: 0 / 0 completed")
+        self.queue_label.setStyleSheet("font-weight: 500; font-size: 12px;" if is_macos() else "font-weight: 600; font-size: 12px;")
+
+        self.speed_label = QLabel("Speed: -- MB/s")
+        self.speed_label.setObjectName("monoLabel")
+        self.speed_label.setStyleSheet(f"font-size: 11px; margin-left: 10px; font-family: {mono_css};")
+
+        self.eta_label = QLabel("ETA: --:--")
+        self.eta_label.setObjectName("monoLabel")
+        self.eta_label.setStyleSheet(f"font-size: 11px; margin-left: 10px; font-family: {mono_css};")
+
+        self.queue_stats_label = QLabel("Completed: 0 | Skipped: 0 | Failed: 0 | Remaining: 0")
+        self.queue_stats_label.setObjectName("monoLabel")
+        self.queue_stats_label.setStyleSheet(f"font-size: 11px; font-family: {mono_css};" if is_macos() else f"font-size: 12px; font-family: {mono_css};")
+
+        self.overall_progress_bar = QProgressBar()
+        self.overall_progress_bar.setFixedHeight(5 if is_macos() else 10)
+        self.overall_progress_bar.setRange(0, 100)
+        self.overall_progress_bar.setValue(0)
+        self.overall_progress_bar.setFormat("%p%")
+        if is_macos():
+            self.overall_progress_bar.setTextVisible(False)
+
     def _create_progress_section(self) -> QGroupBox:
         """Creates current media and overall queue progress indicators in a clean hierarchy."""
         self.progress_group = QGroupBox("DOWNLOAD PROGRESS")
@@ -1098,52 +1246,23 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(14, 8, 14, 8)
         layout.setSpacing(4)
 
-        # 1. Current Media Info Line
-        top_row = QHBoxLayout()
-        self.current_video_label = ElidedLabel("Current Media: None")
-        self.current_video_label.setStyleSheet("font-weight: 600; font-size: 13px;")
-        top_row.addWidget(self.current_video_label, stretch=1)
+        self._create_progress_widgets()
 
-        self.item_stats_label = QLabel("0 MB / 0 MB")
-        self.item_stats_label.setStyleSheet("font-size: 11px; font-family: Consolas, monospace;")
+        top_row = QHBoxLayout()
+        top_row.addWidget(self.current_video_label, stretch=1)
         top_row.addWidget(self.item_stats_label)
         layout.addLayout(top_row)
 
-        # 2. Current Video Progress Bar (14px high rounded)
-        self.current_progress_bar = QProgressBar()
-        self.current_progress_bar.setFixedHeight(14)
-        self.current_progress_bar.setRange(0, 100)
-        self.current_progress_bar.setValue(0)
-        self.current_progress_bar.setFormat("%p%")
         layout.addWidget(self.current_progress_bar)
 
-        # 3. Overall Progress Label + Speed & ETA & Queue Counters
         queue_row = QHBoxLayout()
-        self.queue_label = QLabel("Overall Progress: 0 / 0 completed")
-        self.queue_label.setStyleSheet("font-weight: 600; font-size: 12px;")
         queue_row.addWidget(self.queue_label)
-
-        self.speed_label = QLabel("Speed: -- MB/s")
-        self.speed_label.setStyleSheet("font-size: 11px; margin-left: 10px; font-family: Consolas, monospace;")
         queue_row.addWidget(self.speed_label)
-
-        self.eta_label = QLabel("ETA: --:--")
-        self.eta_label.setStyleSheet("font-size: 11px; margin-left: 10px; font-family: Consolas, monospace;")
         queue_row.addWidget(self.eta_label)
-
         queue_row.addStretch()
-
-        self.queue_stats_label = QLabel("Completed: 0 | Skipped: 0 | Failed: 0 | Remaining: 0")
-        self.queue_stats_label.setStyleSheet("font-size: 12px; font-family: Consolas, monospace;")
         queue_row.addWidget(self.queue_stats_label)
         layout.addLayout(queue_row)
 
-        # 4. Overall Progress Bar (10px high rounded)
-        self.overall_progress_bar = QProgressBar()
-        self.overall_progress_bar.setFixedHeight(10)
-        self.overall_progress_bar.setRange(0, 100)
-        self.overall_progress_bar.setValue(0)
-        self.overall_progress_bar.setFormat("%p%")
         layout.addWidget(self.overall_progress_bar)
 
         return self.progress_group
@@ -1528,7 +1647,13 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "image_format_combo"):
             return
         canonical_mode = self.mode_combo.currentData() or self.mode_combo.currentText()
-        if canonical_mode in (DownloadMode.VIDEO_ONLY, DownloadMode.AUDIO_ONLY, DownloadMode.ASSETS_ONLY, "Subtitle Only"):
+        if canonical_mode in (
+            DownloadMode.VIDEO_ONLY,
+            DownloadMode.AUDIO_ONLY,
+            DownloadMode.VIDEO_AND_AUDIO,
+            DownloadMode.ASSETS_ONLY,
+            "Subtitle Only",
+        ):
             self.image_quality_combo.setEnabled(False)
             self.image_quality_label.setEnabled(False)
             return
@@ -1565,6 +1690,7 @@ class MainWindow(QMainWindow):
         # 1. Start Download button
         if self._download_manager is None or not self._download_manager.isRunning():
             self.download_btn.setEnabled(summary.has_selection)
+            self._refresh_action_icons()
 
         # 2. Case: Photos Only
         if summary.has_selection and summary.is_photo_only:
@@ -1639,10 +1765,12 @@ class MainWindow(QMainWindow):
             self.save_desc_cb.setEnabled(True)
             self.save_meta_cb.setEnabled(True)
 
-            self.image_format_label.setEnabled(True)
-            self.image_format_combo.setEnabled(True)
-            self.preserve_original_images_cb.setEnabled(True)
-            self._on_image_format_changed()
+            canonical_mode = self.mode_combo.currentData() or self.mode_combo.currentText()
+            if canonical_mode != DownloadMode.VIDEO_AND_AUDIO:
+                self.image_format_label.setEnabled(True)
+                self.image_format_combo.setEnabled(True)
+                self.preserve_original_images_cb.setEnabled(True)
+                self._on_image_format_changed()
 
     def _on_mode_changed(self, mode_text: Optional[str] = None) -> None:
         """Dynamically enables or disables Video/Audio/Subtitle controls based on mode and platform capabilities."""
@@ -1686,10 +1814,11 @@ class MainWindow(QMainWindow):
         self.audio_bitrate_label.setEnabled(enable_audio)
         self.audio_bitrate_combo.setEnabled(enable_audio)
 
-        # 4. Image controls (Requirement 3: disabled when Video Only, Audio Only, or Assets Only)
+        # 4. Image controls (disabled when Video Only, Audio Only, Video + Audio, or Assets Only)
         is_image_disabled_mode = canonical_mode in (
             DownloadMode.VIDEO_ONLY,
             DownloadMode.AUDIO_ONLY,
+            DownloadMode.VIDEO_AND_AUDIO,
             DownloadMode.ASSETS_ONLY,
             "Subtitle Only",
         )
@@ -1909,7 +2038,8 @@ class MainWindow(QMainWindow):
         self.settings_manager.set("bitrate", self.bitrate_combo.currentData() or self.bitrate_combo.currentText())
         self.settings_manager.set("audio_format", self.audio_format_combo.currentData() or self.audio_format_combo.currentText())
         self.settings_manager.set("audio_bitrate", self.audio_bitrate_combo.currentData() or self.audio_bitrate_combo.currentText())
-        if current_platform == "youtube":
+        adapter = PlatformRegistry.get_adapter(current_platform)
+        if adapter is None or adapter.capabilities.supports_subtitles:
             self.settings_manager.set("download_subtitles", self.subtitles_cb.isChecked())
         self.settings_manager.set("subtitle_source", self.sub_source_combo.currentData() or self.sub_source_combo.currentText())
         self.settings_manager.set("subtitle_language", self.sub_lang_combo.currentData() or self.sub_lang_combo.currentText())
@@ -2072,6 +2202,21 @@ class MainWindow(QMainWindow):
             self.resume_btn.setEnabled(True)
             self.cancel_btn.setEnabled(True)
             self.open_folder_btn.setEnabled(True)
+
+        self._refresh_action_icons()
+
+    def _refresh_action_icons(self) -> None:
+        """Updates action button icons to reflect active theme and enabled/disabled state."""
+        if hasattr(self, "download_btn"):
+            self.download_btn.setIcon(get_action_icon("download", enabled=self.download_btn.isEnabled()))
+        if hasattr(self, "pause_btn"):
+            self.pause_btn.setIcon(get_action_icon("pause", enabled=self.pause_btn.isEnabled()))
+        if hasattr(self, "resume_btn"):
+            self.resume_btn.setIcon(get_action_icon("resume", enabled=self.resume_btn.isEnabled()))
+        if hasattr(self, "cancel_btn"):
+            self.cancel_btn.setIcon(get_action_icon("cancel", enabled=self.cancel_btn.isEnabled()))
+        if hasattr(self, "open_folder_btn"):
+            self.open_folder_btn.setIcon(get_action_icon("folder", enabled=self.open_folder_btn.isEnabled()))
 
     # -------------------------------------------------------------------------
     # Channel Scanning (Worker Thread)
@@ -2879,7 +3024,8 @@ class MainWindow(QMainWindow):
     def _show_download_complete_notification(self, completed: int, skipped: int, failed: int, total: int) -> None:
         """Displays native Windows desktop notification on download queue completion."""
         try:
-            if not QSystemTrayIcon.isSystemTrayAvailable():
+            from core.os_compat import is_macos
+            if is_macos() or not QSystemTrayIcon.isSystemTrayAvailable():
                 return
 
             # Resolve Channel Harvest software icon
@@ -2941,7 +3087,7 @@ class MainWindow(QMainWindow):
             self.log(tr("log_dest_set_fmt", path=selected_dir))
 
     def _on_open_folder_clicked(self) -> None:
-        """Opens the download destination folder in Windows File Explorer."""
+        """Opens the download destination folder in the native file manager."""
         folder_str = self.folder_input.text().strip()
         if not folder_str:
             return
@@ -2951,7 +3097,8 @@ class MainWindow(QMainWindow):
             folder_path.mkdir(parents=True, exist_ok=True)
 
         try:
-            os.startfile(str(folder_path))
+            from core.os_compat import open_directory
+            open_directory(folder_path)
         except Exception as e:
             QMessageBox.warning(self, tr("error"), tr("could_not_open_dir_fmt", error=e))
 
@@ -2965,16 +3112,11 @@ class MainWindow(QMainWindow):
             self.activity_log_btn.setIcon(get_activity_log_icon())
         if hasattr(self, "settings_btn"):
             self.settings_btn.setIcon(get_settings_icon())
-        if hasattr(self, "download_btn"):
-            self.download_btn.setIcon(get_action_icon("download"))
-        if hasattr(self, "pause_btn"):
-            self.pause_btn.setIcon(get_action_icon("pause"))
-        if hasattr(self, "resume_btn"):
-            self.resume_btn.setIcon(get_action_icon("resume"))
-        if hasattr(self, "cancel_btn"):
-            self.cancel_btn.setIcon(get_action_icon("cancel"))
-        if hasattr(self, "open_folder_btn"):
-            self.open_folder_btn.setIcon(get_action_icon("folder"))
+        self._refresh_action_icons()
+        from core.os_compat import is_macos
+        if is_macos():
+            from gui.views.mac_main_window import update_macos_chrome_icons
+            update_macos_chrome_icons(self)
 
     def _on_language_changed(self, lang: str) -> None:
         """Triggered when language changes in settings."""
@@ -3257,6 +3399,10 @@ class MainWindow(QMainWindow):
                 self.toggle_log_btn.setText(tr("show_log"))
         if hasattr(self, "clear_log_btn"):
             self.clear_log_btn.setText(tr("clear_log"))
+        from core.os_compat import is_macos
+        if is_macos():
+            from gui.views.mac_main_window import retranslate_macos_chrome
+            retranslate_macos_chrome(self)
 
     def _check_ytdlp_updates_silent(self) -> None:
         """Checks for yt-dlp updates in a silent background thread if enabled and interval elapsed."""
@@ -3477,17 +3623,21 @@ class MainWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
 
-        # On Windows, ensure foreground focus via SetForegroundWindow
-        if sys.platform == "win32":
-            try:
-                import ctypes
-                hwnd = int(self.winId())
-                ctypes.windll.user32.SetForegroundWindow(hwnd)
-            except Exception:
-                pass
+        # Ensure OS-level foreground focus (Win32 SetForegroundWindow / macOS NSApp)
+        try:
+            from core.os_compat import activate_window_foreground
+            hwnd = int(self.winId()) if sys.platform == "win32" else None
+            activate_window_foreground(hwnd=hwnd)
+        except Exception:
+            pass
 
     def closeEvent(self, event: QCloseEvent) -> None:
         """Handles graceful application shutdown and settings persistence."""
+        # Clear any active text-input focus so macOS InputMethodKit tears down cleanly
+        fw = QApplication.focusWidget()
+        if fw is not None:
+            fw.clearFocus()
+
         if getattr(self, "_activity_log_dialog", None) is not None:
             try:
                 self._activity_log_dialog.close()
