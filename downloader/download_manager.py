@@ -12,6 +12,7 @@ Coordinates sequential video downloads in a dedicated QThread:
 
 import re
 import time
+import random
 import shutil
 import threading
 import urllib.request
@@ -95,6 +96,7 @@ class DownloadManager(QThread):
     queue_finished = Signal(int, int, int, int)
     log_message = Signal(str)
     error_occurred = Signal(str, str)
+    rate_limit_paused = Signal(str, str)
 
 
     MAX_RETRIES = 3
@@ -259,6 +261,90 @@ class DownloadManager(QThread):
                 return True
             self.msleep(100)
         return self._is_cancelled
+
+    def _resolve_inter_item_delay(self, platform: str, is_assets_only: bool) -> float:
+        """
+        Computes randomized delay (seconds) between consecutive YouTube requests
+        based on `request_pacing_mode` ('auto', 'safe', 'off').
+        """
+        plat = (platform or "youtube").lower().strip()
+        if plat not in ("youtube", "youtubemusic"):
+            return 0.0
+
+        pacing_mode = str(getattr(self.settings, "request_pacing_mode", "auto") or "auto").lower().strip()
+        if pacing_mode == "off":
+            return 0.0
+        if pacing_mode == "safe":
+            # Aligned with yt-dlp `-t sleep` (--sleep-interval 10 --max-sleep-interval 20)
+            return random.uniform(10.0, 20.0)
+        # Auto (Recommended): protect rapid Assets Only bursts with 3-7s jitter
+        if is_assets_only:
+            return random.uniform(3.0, 7.0)
+        return 0.0
+
+    def _pacing_sleep(self, seconds: float, next_video: Optional[VideoItem] = None) -> bool:
+        """
+        Sleeps between consecutive YouTube items while honoring cancellation and pause.
+        Returns True if cancelled during wait, False otherwise.
+        """
+        if seconds <= 0.0:
+            return False
+
+        pacing_mode = str(getattr(self.settings, "request_pacing_mode", "auto") or "auto").lower().strip()
+        self.log_message.emit(
+            f"[PACING] Waiting {seconds:.1f}s before next YouTube request (mode={pacing_mode}) to avoid rate limiting..."
+        )
+        if next_video is not None:
+            self.video_status_changed.emit(next_video.video_id, f"Waiting ({seconds:.0f}s)", "")
+
+        steps = int(max(1, round(seconds * 10)))
+        for _ in range(steps):
+            if self._is_cancelled:
+                return True
+            if self._is_paused:
+                self._pause_event.wait()
+                if self._is_cancelled:
+                    return True
+            self.msleep(100)
+
+        if next_video is not None and not self._is_cancelled:
+            self.video_status_changed.emit(next_video.video_id, VideoStatus.WAITING, "")
+        return self._is_cancelled
+
+    def _wait_after_session_rate_limit(
+        self,
+        video: VideoItem,
+        rate_err: DownloadError,
+    ) -> bool:
+        """
+        Triggers the session rate-limit circuit breaker: pauses the queue without
+        marking the item as skipped/failed, notifies the UI, and blocks until Resume or Cancel.
+
+        Returns:
+            True if cancelled while paused, False if resumed to retry this item.
+        """
+        self._is_paused = True
+        self._pause_event.clear()
+
+        title_loc = rate_err.get_localized_title()
+        msg_loc = f"{rate_err.get_localized_user_message()}\n\n{rate_err.get_localized_suggested_action()}"
+
+        self.video_status_changed.emit(video.video_id, "Paused (Rate Limited)", msg_loc)
+        self.video_progress.emit(video.video_id, 0.0, "-- KB", "-- KB", "Paused (Rate Limited)", "--:--")
+        self.log_message.emit("=" * 65)
+        self.log_message.emit(f"[RATE LIMIT GUARD] {title_loc} on '{video.title}'")
+        self.log_message.emit(f"[RATE LIMIT GUARD] {rate_err.get_localized_user_message()}")
+        self.log_message.emit("[RATE LIMIT GUARD] Queue automatically paused to protect your session. Click 'Resume' when ready to retry this item.")
+        self.log_message.emit("=" * 65)
+
+        self.rate_limit_paused.emit(title_loc, msg_loc)
+
+        self._pause_event.wait()
+        if self._is_cancelled:
+            return True
+
+        self.video_status_changed.emit(video.video_id, VideoStatus.WAITING, "")
+        return False
 
     def _process_image_conversions(self, downloaded_files: List[str]) -> List[str]:
         """Converts downloaded images according to user settings using Pillow."""
@@ -456,17 +542,20 @@ class DownloadManager(QThread):
         title_counts = Counter(v.title for v in self.videos)
         duplicate_titles = {title for title, count in title_counts.items() if count > 1}
 
-        # 5. Sequential Download Loop
-        for index, video in enumerate(self.videos, start=1):
+        # 5. Sequential Download Loop (index-driven to support rate-limit pause & retry)
+        idx = 0
+        while idx < total_videos:
+            index = idx + 1
+            video = self.videos[idx]
             if self._is_cancelled:
-                self._mark_remaining_cancelled(self.videos[index - 1:])
+                self._mark_remaining_cancelled(self.videos[idx:])
                 break
 
             if self._is_paused:
                 self.log_message.emit(f"[PAUSED] Waiting to resume before starting #{index}: {video.title}")
                 self._pause_event.wait()
                 if self._is_cancelled:
-                    self._mark_remaining_cancelled(self.videos[index - 1:])
+                    self._mark_remaining_cancelled(self.videos[idx:])
                     break
 
             # 5.0 Pre-download inaccessibility check
@@ -492,6 +581,7 @@ class DownloadManager(QThread):
                 rem_c = max(0, total_videos - (completed_count + skipped_count + failed_count))
                 ov_pct = ((completed_count + skipped_count + failed_count) / total_videos) * 100.0
                 self.overall_progress.emit(completed_count, skipped_count, failed_count, rem_c, ov_pct)
+                idx += 1
                 continue
 
             remaining_count = total_videos - (completed_count + skipped_count + failed_count)
@@ -554,6 +644,7 @@ class DownloadManager(QThread):
                 self.overall_progress.emit(completed_count, skipped_count, failed_count, rem_c, ov_pct)
                 if index < total_videos and not self._is_cancelled:
                     self.log_message.emit(f"[QUEUE] Item {index}/{total_videos} failed. Continuing to next item in queue...")
+                idx += 1
                 continue
 
             adapter = PlatformRegistry.get_adapter(video_platform)
@@ -576,6 +667,7 @@ class DownloadManager(QThread):
                 self.overall_progress.emit(completed_count, skipped_count, failed_count, rem_c, ov_pct)
                 if index < total_videos and not self._is_cancelled:
                     self.log_message.emit(f"[QUEUE] Item {index}/{total_videos} failed. Continuing to next item in queue...")
+                idx += 1
                 continue
 
             if self.settings.create_individual_video_folders:
@@ -610,15 +702,18 @@ class DownloadManager(QThread):
             media_start, media_end = stage_ranges.get("media", (0.0, 100.0))
             last_media_downloaded_str = "-- MB"
             last_media_total_str = "-- MB"
+            max_item_pct = 0.0
 
             # Define progress callback for this video
             def handle_video_progress(data: Dict[str, Any]) -> None:
-                nonlocal last_logged_processing_step, last_media_downloaded_str, last_media_total_str
+                nonlocal last_logged_processing_step, last_media_downloaded_str, last_media_total_str, max_item_pct
                 status_val = data.get("status")
                 step_val = data.get("step", "")
                 raw_pct = float(data.get("percent", 0.0))
                 scaled_pct = media_start + (raw_pct / 100.0) * (media_end - media_start)
                 scaled_pct = min(media_end, max(media_start, scaled_pct))
+                scaled_pct = max(max_item_pct, scaled_pct)
+                max_item_pct = scaled_pct
 
                 dl_str = data.get("downloaded_str")
                 if dl_str and dl_str != "-- MB":
@@ -662,6 +757,7 @@ class DownloadManager(QThread):
                 sub_res = None
                 thumb_res = None
                 info_res = None
+                shared_info_dict = None
 
                 # 1. Subtitles (only if explicitly enabled)
                 if has_sub and not self._is_cancelled:
@@ -681,7 +777,7 @@ class DownloadManager(QThread):
                     self.video_progress.emit(video.video_id, sub_end, "-- KB", "-- KB", "Subtitles", "00:00")
 
                 if self._is_cancelled:
-                    self._mark_remaining_cancelled(self.videos[index - 1:])
+                    self._mark_remaining_cancelled(self.videos[idx:])
                     break
 
                 # 2. Thumbnail
@@ -697,6 +793,8 @@ class DownloadManager(QThread):
                         log_callback=self.log_message.emit,
                         cancel_check=self.is_cancelled,
                     )
+                    if isinstance(thumb_res, dict) and thumb_res.get("info_dict"):
+                        shared_info_dict = thumb_res.get("info_dict")
                     self.video_progress.emit(video.video_id, thumb_end, "-- KB", "-- KB", "Thumbnail", "00:00")
 
                 # 2.5 Cover Art (Assets Only)
@@ -741,7 +839,7 @@ class DownloadManager(QThread):
                     self.video_progress.emit(video.video_id, lyr_end, "-- KB", "-- KB", "Lyrics", "00:00")
 
                 if self._is_cancelled:
-                    self._mark_remaining_cancelled(self.videos[index - 1:])
+                    self._mark_remaining_cancelled(self.videos[idx:])
                     break
 
                 # 3. Description / Metadata / Chapters
@@ -749,13 +847,16 @@ class DownloadManager(QThread):
                     meta_start, meta_end = stage_ranges.get("metadata", (0.0, 100.0))
                     self.video_status_changed.emit(video.video_id, "Saving (Metadata)", "")
                     self.video_progress.emit(video.video_id, meta_start, "-- KB", "-- KB", "Metadata", "--:--")
-                    info_res = InfoManager.save_video_info(
-                        video=video,
-                        settings=video_settings,
-                        target_dir=video_target_dir,
-                        log_callback=self.log_message.emit,
-                        cancel_check=self.is_cancelled,
-                    )
+                    info_kwargs: Dict[str, Any] = {
+                        "video": video,
+                        "settings": video_settings,
+                        "target_dir": video_target_dir,
+                        "log_callback": self.log_message.emit,
+                        "cancel_check": self.is_cancelled,
+                    }
+                    if shared_info_dict is not None:
+                        info_kwargs["info_dict"] = shared_info_dict
+                    info_res = InfoManager.save_video_info(**info_kwargs)
                     self.video_progress.emit(video.video_id, meta_end, "-- KB", "-- KB", "Metadata", "00:00")
 
                 # Collect results
@@ -793,7 +894,11 @@ class DownloadManager(QThread):
                             hard_failures.append((rtype, err))
 
                 if hard_failures:
-                    first_fail_type, first_err = hard_failures[0]
+                    rate_limit_fail = next(
+                        ((rtype, err) for rtype, err in hard_failures if ErrorClassifier.is_session_rate_limited(err)),
+                        None,
+                    )
+                    first_fail_type, first_err = rate_limit_fail or hard_failures[0]
                     sub_dl_err = ErrorClassifier.classify(
                         raw_error=first_err,
                         component="yt-dlp",
@@ -804,6 +909,12 @@ class DownloadManager(QThread):
                     )
                     video.error_details = sub_dl_err
                     ErrorTracker.record_error(sub_dl_err)
+
+                    if rate_limit_fail is not None:
+                        if self._wait_after_session_rate_limit(video, sub_dl_err):
+                            self._mark_remaining_cancelled(self.videos[idx:])
+                            break
+                        continue
 
                     is_priv = (sub_dl_err.category == ErrorCategory.PRIVATE_VIDEO) or ErrorClassifier.is_private_video(first_err)
                     is_unavail = (not is_priv) and ((sub_dl_err.category == ErrorCategory.VIDEO_UNAVAILABLE) or ErrorClassifier.is_unavailable_video(first_err))
@@ -861,6 +972,16 @@ class DownloadManager(QThread):
                 rem_c = max(0, total_videos - (completed_count + skipped_count + failed_count))
                 ov_pct = ((completed_count + skipped_count + failed_count) / total_videos) * 100.0
                 self.overall_progress.emit(completed_count, skipped_count, failed_count, rem_c, ov_pct)
+
+                performed_network_request = bool(any_success or hard_failures)
+                if performed_network_request and idx < total_videos - 1 and not self._is_cancelled:
+                    delay = self._resolve_inter_item_delay(platform=video_platform, is_assets_only=True)
+                    if delay > 0.0:
+                        if self._pacing_sleep(delay, next_video=self.videos[idx + 1]):
+                            self._mark_remaining_cancelled(self.videos[idx + 1:])
+                            break
+
+                idx += 1
                 continue
 
             # -------------------------------------------------------------
@@ -873,6 +994,7 @@ class DownloadManager(QThread):
             inaccessible_cat = None
             last_error_msg = ""
             download_error: Optional[DownloadError] = None
+            session_rate_limited_err: Optional[DownloadError] = None
             info_dict: Optional[Dict[str, Any]] = None
             rn_adapter = PlatformRegistry.get_adapter("rednote") if video_platform == "rednote" else None
             auth_cfg = rn_adapter.get_auth_config(settings=self.settings) if rn_adapter else None
@@ -882,6 +1004,7 @@ class DownloadManager(QThread):
                     break
 
                 if attempt > 1:
+                    max_item_pct = 0.0
                     retry_label = f"Retry {attempt}/{self.MAX_RETRIES}"
                     if download_error and download_error.category == ErrorCategory.RATE_LIMITED:
                         retry_label = f"Rate Limit Retry {attempt}/{self.MAX_RETRIES}"
@@ -1404,6 +1527,10 @@ class DownloadManager(QThread):
                         video.availability = avail_from_err
                         break  # Immediately stop retries for confirmed inaccessible videos
 
+                    if ErrorClassifier.is_session_rate_limited(raw_err or last_error_msg):
+                        session_rate_limited_err = download_error
+                        break  # Immediately pause queue via rate-limit circuit breaker
+
                     # If not retryable: immediately halt retries to prevent account/IP throttling or useless loops
                     if not download_error.retryable:
                         self.log_message.emit("=" * 65)
@@ -1467,8 +1594,14 @@ class DownloadManager(QThread):
                                 break
 
             if self._is_cancelled:
-                self._mark_remaining_cancelled(self.videos[index - 1:])
+                self._mark_remaining_cancelled(self.videos[idx:])
                 break
+
+            if session_rate_limited_err is not None:
+                if self._wait_after_session_rate_limit(video, session_rate_limited_err):
+                    self._mark_remaining_cancelled(self.videos[idx:])
+                    break
+                continue
 
             if is_inaccessible_skipped:
                 video.status = VideoStatus.SKIPPED
@@ -1489,6 +1622,7 @@ class DownloadManager(QThread):
                 rem_c = max(0, total_videos - (completed_count + skipped_count + failed_count))
                 ov_pct = ((completed_count + skipped_count + failed_count) / total_videos) * 100.0
                 self.overall_progress.emit(completed_count, skipped_count, failed_count, rem_c, ov_pct)
+                idx += 1
                 continue
 
             # If subtitles are also enabled for media downloads:
@@ -1538,7 +1672,7 @@ class DownloadManager(QThread):
                     )
 
             if self._is_cancelled:
-                self._mark_remaining_cancelled(self.videos[index - 1:])
+                self._mark_remaining_cancelled(self.videos[idx:])
                 break
 
             # If thumbnail is enabled:
@@ -1817,7 +1951,7 @@ class DownloadManager(QThread):
                     )
 
             if self._is_cancelled:
-                self._mark_remaining_cancelled(self.videos[index - 1:])
+                self._mark_remaining_cancelled(self.videos[idx:])
                 break
 
             # If description / metadata / chapters are enabled:
@@ -1913,6 +2047,15 @@ class DownloadManager(QThread):
             rem_c = max(0, total_videos - (completed_count + skipped_count + failed_count))
             ov_pct = ((completed_count + skipped_count + failed_count) / total_videos) * 100.0
             self.overall_progress.emit(completed_count, skipped_count, failed_count, rem_c, ov_pct)
+
+            if not is_skipped and idx < total_videos - 1 and not self._is_cancelled:
+                delay = self._resolve_inter_item_delay(platform=video_platform, is_assets_only=False)
+                if delay > 0.0:
+                    if self._pacing_sleep(delay, next_video=self.videos[idx + 1]):
+                        self._mark_remaining_cancelled(self.videos[idx + 1:])
+                        break
+
+            idx += 1
 
         # 8. Final Queue Wrap-up
         # Failsafe: Ensure every single video in self.videos reached a terminal state

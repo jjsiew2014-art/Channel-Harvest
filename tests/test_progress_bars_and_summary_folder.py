@@ -43,7 +43,7 @@ class TestProgressBarIndependence(unittest.TestCase):
         self.win.close()
 
     def test_single_video_progress_bars_are_independent(self):
-        """In a 1-video queue, current video progress does not duplicate overall progress."""
+        """In a 1-video queue, overall progress advances smoothly and monotonically."""
         self.win._on_queue_started(total=1)
         self.assertEqual(self.win.current_progress_bar.value(), 0)
         self.assertEqual(self.win.overall_progress_bar.value(), 0)
@@ -57,10 +57,8 @@ class TestProgressBarIndependence(unittest.TestCase):
             speed="5 MB/s",
             eta="00:07",
         )
-        # Current video is at 35%
         self.assertEqual(self.win.current_progress_bar.value(), 35)
-        # Overall progress remains 0% because 0/1 items are finished in the queue
-        self.assertEqual(self.win.overall_progress_bar.value(), 0)
+        self.assertEqual(self.win.overall_progress_bar.value(), 35)
 
         # Video progress ticks to 75%
         self.win._on_video_progress(
@@ -72,36 +70,36 @@ class TestProgressBarIndependence(unittest.TestCase):
             eta="00:02",
         )
         self.assertEqual(self.win.current_progress_bar.value(), 75)
-        self.assertEqual(self.win.overall_progress_bar.value(), 0)
+        self.assertEqual(self.win.overall_progress_bar.value(), 75)
 
         # Video finishes and overall progress emits 100%
         self.win._on_overall_progress(completed=1, skipped=0, failed=0, remaining=0, overall_pct=100.0)
         self.assertEqual(self.win.overall_progress_bar.value(), 100)
 
     def test_multi_video_progress_bars_are_independent(self):
-        """In a multi-video queue, current video resets per item while overall progress advances monotonically."""
+        """In a multi-video queue, current video resets per item while overall progress advances smoothly and monotonically."""
         self.win._on_queue_started(total=3)
         self.assertEqual(self.win.overall_progress_bar.value(), 0)
 
-        # Video 1 downloading (50%)
+        # Video 1 downloading (50% of item 1 -> 16% overall)
         self.win._on_video_started("v1", "Video 1", 1, 3)
         self.win._on_video_progress("v1", 50.0, "10 MB", "20 MB", "2 MB/s", "00:05")
         self.assertEqual(self.win.current_progress_bar.value(), 50)
-        self.assertEqual(self.win.overall_progress_bar.value(), 0)
+        self.assertEqual(self.win.overall_progress_bar.value(), 16)
 
         # Video 1 completes (1/3 done = 33%)
         self.win._on_overall_progress(completed=1, skipped=0, failed=0, remaining=2, overall_pct=33.3)
         self.assertEqual(self.win.overall_progress_bar.value(), 33)
 
-        # Video 2 starts (current progress bar resets to 0)
+        # Video 2 starts (current progress bar resets to 0, overall stays at 33%)
         self.win._on_video_started("v2", "Video 2", 2, 3)
         self.assertEqual(self.win.current_progress_bar.value(), 0)
         self.assertEqual(self.win.overall_progress_bar.value(), 33)
 
-        # Video 2 downloading (60%)
+        # Video 2 downloading (60% of item 2 -> (1 + 0.6) / 3 = 53% overall)
         self.win._on_video_progress("v2", 60.0, "12 MB", "20 MB", "2 MB/s", "00:04")
         self.assertEqual(self.win.current_progress_bar.value(), 60)
-        self.assertEqual(self.win.overall_progress_bar.value(), 33)
+        self.assertEqual(self.win.overall_progress_bar.value(), 53)
 
         # Video 2 completes (2/3 done = 66%)
         self.win._on_overall_progress(completed=2, skipped=0, failed=0, remaining=1, overall_pct=66.6)
@@ -110,6 +108,58 @@ class TestProgressBarIndependence(unittest.TestCase):
         # Video 3 completes (3/3 done = 100%)
         self.win._on_overall_progress(completed=3, skipped=0, failed=0, remaining=0, overall_pct=100.0)
         self.assertEqual(self.win.overall_progress_bar.value(), 100)
+
+    def test_video_only_with_cover_art_and_lrc_multi_item_overall_progress_is_monotonic(self):
+        """Video Only + Cover Art + LRC across multiple streams/items never drops overall or item progress back to 0."""
+        from downloader.ytdlp_engine import YtDlpEngine
+
+        self.win._on_queue_started(total=2)
+        ov_values = []
+        item_values = []
+
+        hook = YtDlpEngine._create_progress_hook(
+            progress_callback=lambda d: item_values.append(d["percent"]),
+            cancel_check=None,
+            scale_start=0.0,
+            scale_factor=1.0,
+        )
+        # Simulate yt-dlp downloading video stream then audio stream
+        hook({"status": "downloading", "downloaded_bytes": 50, "total_bytes": 100, "info_dict": {"vcodec": "avc1", "acodec": "none"}})
+        hook({"status": "downloading", "downloaded_bytes": 100, "total_bytes": 100, "info_dict": {"vcodec": "avc1", "acodec": "none"}})
+        hook({"status": "finished", "downloaded_bytes": 100, "total_bytes": 100, "info_dict": {"vcodec": "avc1", "acodec": "none"}})
+        hook({"status": "downloading", "downloaded_bytes": 50, "total_bytes": 100, "info_dict": {"vcodec": "none", "acodec": "mp4a"}})
+        hook({"status": "finished", "downloaded_bytes": 100, "total_bytes": 100, "info_dict": {"vcodec": "none", "acodec": "mp4a"}})
+
+        # Sub-stream hook percentages must be strictly non-decreasing (no reset to 0 on audio stream)
+        self.assertEqual(item_values, sorted(item_values))
+        self.assertGreater(item_values[-1], item_values[0])
+
+        # Feed item 1 (0 -> 80% media, 90% cover art, 100% LRC) then item 2 into MainWindow
+        self.win._on_video_started("v1", "Song 1", 1, 2)
+        for pct in item_values:
+            scaled = pct * 0.80  # media slice when Cover Art + LRC enabled
+            self.win._on_video_progress("v1", scaled, "10 MB", "20 MB", "2 MB/s", "00:05")
+            ov_values.append(self.win.overall_progress_bar.value())
+        self.win._on_video_progress("v1", 90.0, "10 MB", "20 MB", "Cover Art", "00:00")
+        ov_values.append(self.win.overall_progress_bar.value())
+        self.win._on_video_progress("v1", 100.0, "10 MB", "20 MB", "Lyrics", "00:00")
+        ov_values.append(self.win.overall_progress_bar.value())
+        self.win._on_overall_progress(1, 0, 0, 1, 50.0)
+        ov_values.append(self.win.overall_progress_bar.value())
+
+        # Item 2 starts (including a 0.0 failed/reset tick guard check)
+        self.win._on_video_started("v2", "Song 2", 2, 2)
+        self.win._on_video_progress("v2", 0.0, "-- MB", "-- MB", "Starting", "--:--")
+        ov_values.append(self.win.overall_progress_bar.value())
+        self.win._on_video_progress("v2", 50.0, "5 MB", "10 MB", "2 MB/s", "00:02")
+        ov_values.append(self.win.overall_progress_bar.value())
+        self.win._on_overall_progress(2, 0, 0, 0, 100.0)
+        ov_values.append(self.win.overall_progress_bar.value())
+
+        # Overall progress must be strictly monotonic from 0 to 100 and never jump to 100 then back to 0
+        self.assertEqual(ov_values, sorted(ov_values))
+        self.assertEqual(ov_values[-1], 100)
+        self.assertNotIn(100, ov_values[:-1])
 
 
 class TestSummaryDialogDownloadFolder(unittest.TestCase):

@@ -83,7 +83,10 @@ def main() -> None:
     # Instantiate and display the main window
     window = MainWindow()
     single_instance.activate_requested.connect(window.bring_to_front)
-    window.show()
+    if getattr(window, "_pending_mac_initial_maximize", False):
+        window.apply_mac_initial_maximize()
+    else:
+        window.show()
 
     # Start the event loop and exit with its return code when closed
     sys.exit(app.exec())

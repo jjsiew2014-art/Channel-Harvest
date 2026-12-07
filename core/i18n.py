@@ -940,6 +940,11 @@ class I18nManager:
             "zh_CN": "下载队列已暂停。",
             "zh_TW": "下載佇列已暫停。",
         },
+        "status_rate_limit_paused": {
+            "en": "Paused — YouTube session rate limited. Wait or switch network, then click Resume.",
+            "zh_CN": "已暂停 — YouTube 会话触发限流。请稍候冷却或切换网络后点击“继续”。",
+            "zh_TW": "已暫停 — YouTube 工作階段觸發限流。請稍候冷卻或切換網路後點擊「繼續」。",
+        },
         "status_resumed": {
             "en": "Queue resumed.",
             "zh_CN": "下载队列已继续。",
@@ -1126,6 +1131,31 @@ class I18nManager:
             "en": "Skip media items that already exist in the download directory or archive.",
             "zh_CN": "跳过保存目录中已存在或已被归档的媒体文件。",
             "zh_TW": "略過儲存目錄中已存在或已被封存的媒體檔案。",
+        },
+        "settings_request_pacing_title": {
+            "en": "YouTube Request Pacing",
+            "zh_CN": "YouTube 请求节流 (防限流)",
+            "zh_TW": "YouTube 請求節流 (防限流)",
+        },
+        "settings_request_pacing_desc": {
+            "en": "Add delays between YouTube requests to avoid session rate limits, especially in Assets Only mode.",
+            "zh_CN": "在连续 YouTube 请求间加入延迟以防止触发会话限流（尤其是仅下载附加内容时）。",
+            "zh_TW": "在連續 YouTube 請求間加入延遲以防止觸發工作階段限流（尤其是僅下載附加內容時）。",
+        },
+        "pacing_mode_auto": {
+            "en": "Auto (Recommended)",
+            "zh_CN": "自动 (推荐)",
+            "zh_TW": "自動 (推薦)",
+        },
+        "pacing_mode_safe": {
+            "en": "Safe (10–20s, yt-dlp -t sleep)",
+            "zh_CN": "安全模式 (10–20秒, yt-dlp -t sleep)",
+            "zh_TW": "安全模式 (10–20秒, yt-dlp -t sleep)",
+        },
+        "pacing_mode_off": {
+            "en": "Off (Fast)",
+            "zh_CN": "关闭 (极速)",
+            "zh_TW": "關閉 (極速)",
         },
         "settings_appearance": {
             "en": "APPEARANCE",
@@ -2295,6 +2325,121 @@ class I18nManager:
             "en": "{visible} of {total} media found",
             "zh_CN": "显示 {visible} / {total} 个媒体",
             "zh_TW": "顯示 {visible} / {total} 個媒體",
+        },
+        "filter_label": {
+            "en": "Filter:",
+            "zh_CN": "筛选：",
+            "zh_TW": "篩選：",
+        },
+        "filter_reset": {
+            "en": "Reset",
+            "zh_CN": "重置",
+            "zh_TW": "重設",
+        },
+        "filter_reset_tooltip": {
+            "en": "Reset all active filters and search",
+            "zh_CN": "重置所有筛选条件与搜索",
+            "zh_TW": "重設所有篩選條件與搜尋",
+        },
+        "filter_status_tooltip": {
+            "en": "Filter media list by status",
+            "zh_CN": "按状态筛选媒体列表",
+            "zh_TW": "依狀態篩選媒體列表",
+        },
+        "filter_duration_tooltip": {
+            "en": "Filter media list by duration",
+            "zh_CN": "按时长筛选媒体列表",
+            "zh_TW": "依時長篩選媒體列表",
+        },
+        "filter_status_all": {
+            "en": "All Statuses",
+            "zh_CN": "全部状态",
+            "zh_TW": "全部狀態",
+        },
+        "filter_status_ready": {
+            "en": "Ready",
+            "zh_CN": "待下载",
+            "zh_TW": "待下載",
+        },
+        "filter_status_completed": {
+            "en": "Completed",
+            "zh_CN": "已下载 / 已完成",
+            "zh_TW": "已下載 / 已完成",
+        },
+        "filter_status_failed": {
+            "en": "Failed",
+            "zh_CN": "失败",
+            "zh_TW": "失敗",
+        },
+        "filter_status_skipped": {
+            "en": "Skipped",
+            "zh_CN": "已跳过",
+            "zh_TW": "已略過",
+        },
+        "filter_status_in_progress": {
+            "en": "Active / Waiting",
+            "zh_CN": "进行中 / 等待中",
+            "zh_TW": "進行中 / 等待中",
+        },
+        "filter_status_cancelled": {
+            "en": "Cancelled",
+            "zh_CN": "已取消",
+            "zh_TW": "已取消",
+        },
+        "filter_status_unavailable": {
+            "en": "Unavailable / Private",
+            "zh_CN": "不可用 / 私享",
+            "zh_TW": "不可用 / 私人",
+        },
+        "filter_duration_all": {
+            "en": "All Durations",
+            "zh_CN": "全部时长",
+            "zh_TW": "全部時長",
+        },
+        "filter_duration_under_1m": {
+            "en": "≤ 1 min",
+            "zh_CN": "1 分钟以内",
+            "zh_TW": "1 分鐘以內",
+        },
+        "filter_duration_under_3m": {
+            "en": "≤ 3 min",
+            "zh_CN": "3 分钟以内",
+            "zh_TW": "3 分鐘以內",
+        },
+        "filter_duration_under_5m": {
+            "en": "≤ 5 min",
+            "zh_CN": "5 分钟以内",
+            "zh_TW": "5 分鐘以內",
+        },
+        "filter_duration_under_10m": {
+            "en": "≤ 10 min",
+            "zh_CN": "10 分钟以内",
+            "zh_TW": "10 分鐘以內",
+        },
+        "filter_duration_under_30m": {
+            "en": "≤ 30 min",
+            "zh_CN": "30 分钟以内",
+            "zh_TW": "30 分鐘以內",
+        },
+        "filter_duration_under_60m": {
+            "en": "≤ 1 hour",
+            "zh_CN": "1 小时以内",
+            "zh_TW": "1 小時以內",
+        },
+        "filter_duration_over_60m": {
+            "en": "> 1 hour",
+            "zh_CN": "1 小时以上",
+            "zh_TW": "1 小時以上",
+        },
+        "filter_duration_photo": {
+            "en": "Photo",
+            "zh_CN": "图片",
+            "zh_TW": "圖片",
+        },
+        "filter_duration_unknown": {
+            "en": "Unknown",
+            "zh_CN": "未知时长",
+            "zh_TW": "未知時長",
         },
         "one_video_found": {
             "en": "1 media found",

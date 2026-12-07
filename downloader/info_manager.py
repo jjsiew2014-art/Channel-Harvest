@@ -277,7 +277,8 @@ class InfoManager:
         if info is None:
             try:
                 with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                    info = ydl.extract_info(video_url, download=True)
+                    # Only invoke full download pass when yt-dlp needs to write .description natively
+                    info = ydl.extract_info(video_url, download=bool(need_desc_write))
             except Exception as e:
                 err_msg = str(e)
                 if log_callback:
@@ -378,5 +379,6 @@ class InfoManager:
             "success": True,
             "skipped": False,
             "saved_files": saved_files,
+            "info_dict": info,
             "error": "",
         }

@@ -17,6 +17,7 @@ import argparse
 import hashlib
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -33,7 +34,31 @@ if str(PROJECT_ROOT) not in sys.path:
 from core.os_compat import prepare_downloaded_executable
 from core.version import __version__
 from downloader.runtime_manager import RuntimeManager
-from downloader.updater import YtDlpUpdater, validate_standalone_ytdlp
+from downloader.updater import YtDlpUpdater, parse_version, validate_standalone_ytdlp
+
+MIN_YTDLP_VERSION = "2026.12.06"
+MIN_GALLERYDL_VERSION = "1.32.22"
+MIN_FFMPEG_VERSION = "9.1"
+
+
+def _probe_ffmpeg_version(bin_path: Path) -> str:
+    """Return parsed version string (e.g. '9.1') from ffmpeg/ffprobe -version, or ''."""
+    try:
+        res = subprocess.run(
+            [str(bin_path), "-version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        if res.returncode == 0:
+            m = re.search(r"version\s+(?:n)?(\d+(?:\.\d+)+)", res.stdout)
+            if m:
+                return m.group(1)
+    except Exception:
+        pass
+    return ""
 
 
 def print_step(step_name: str) -> None:
@@ -105,6 +130,33 @@ def ensure_icns(project_root: Path = PROJECT_ROOT) -> Optional[Path]:
     return None
 
 
+def _ensure_min_pip_package(import_name: str, pip_name: str, min_version: str) -> bool:
+    """Ensures a Python package meets min_version, upgrading via pip if outdated."""
+    import importlib
+
+    try:
+        mod = importlib.import_module(import_name)
+        ver_mod = getattr(mod, "version", None)
+        cur_ver = str(getattr(ver_mod, "__version__", None) or getattr(mod, "__version__", "0"))
+        if parse_version(cur_ver) >= parse_version(min_version):
+            return True
+        print(f"[INFO] {pip_name} {cur_ver} < {min_version}, upgrading...")
+        subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--upgrade", f"{pip_name}>={min_version}"],
+            check=True,
+        )
+        importlib.invalidate_caches()
+        if ver_mod is not None:
+            importlib.reload(ver_mod)
+        importlib.reload(mod)
+        new_ver = str(getattr(getattr(mod, "version", None), "__version__", None) or getattr(mod, "__version__", "unknown"))
+        print_success(f"Upgraded {pip_name} to {new_ver}")
+        return True
+    except Exception as e:
+        print_error(f"Failed to verify/upgrade {pip_name} >= {min_version}: {e}")
+        return False
+
+
 def ensure_dependencies_mac() -> bool:
     """Verifies required Python packages for macOS Apple Silicon build."""
     print_step("Verifying Python Dependencies for macOS arm64")
@@ -116,6 +168,12 @@ def ensure_dependencies_mac() -> bool:
             print_success(f"Verified module: {mod_name}")
         except ImportError as e:
             print_error(f"Missing required Python module '{mod_name}': {e}")
+            all_ok = False
+
+    if all_ok:
+        if not _ensure_min_pip_package("yt_dlp", "yt-dlp", MIN_YTDLP_VERSION):
+            all_ok = False
+        if not _ensure_min_pip_package("gallery_dl", "gallery-dl", MIN_GALLERYDL_VERSION):
             all_ok = False
 
     for optional_cocoa in ("AppKit", "Foundation"):
@@ -146,34 +204,40 @@ def stage_runtime_binaries_mac(target_dir: Path) -> bool:
     if dest_ytdlp.is_file():
         prepare_downloaded_executable(dest_ytdlp)
         ok, reason, info = validate_standalone_ytdlp(dest_ytdlp)
-        if ok:
+        cur_ver = str(info.get("version") or "")
+        if ok and parse_version(cur_ver) >= parse_version(MIN_YTDLP_VERSION):
             print_success(f"Existing yt-dlp_macos ready: v{info.get('version')} ({info.get('machine')})")
             ytdlp_ready = True
         else:
-            print(f"[WARNING] Removing invalid yt-dlp_macos: {reason}")
+            why = reason if not ok else f"version {cur_ver} < {MIN_YTDLP_VERSION}"
+            print(f"[WARNING] Removing outdated/invalid yt-dlp_macos: {why}")
             dest_ytdlp.unlink(missing_ok=True)
 
     if not ytdlp_ready:
         temp_ytdlp = target_dir / "temp_yt-dlp_macos"
-        try:
-            url = YtDlpUpdater.GITHUB_MACOS_DOWNLOAD_URL
-            print(f"[INFO] Downloading {url}...")
-            req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=120) as resp, open(temp_ytdlp, "wb") as out_f:
-                shutil.copyfileobj(resp, out_f)
-            prepare_downloaded_executable(temp_ytdlp)
-            ok, reason, info = validate_standalone_ytdlp(temp_ytdlp)
-            if ok:
-                temp_ytdlp.replace(dest_ytdlp)
-                print_success(f"Staged yt-dlp_macos v{info.get('version')} ({info.get('machine')})")
-                ytdlp_ready = True
-            else:
+        download_urls = [
+            f"https://github.com/yt-dlp/yt-dlp/releases/download/{MIN_YTDLP_VERSION}/yt-dlp_macos",
+            YtDlpUpdater.GITHUB_MACOS_DOWNLOAD_URL,
+        ]
+        for url in download_urls:
+            try:
+                print(f"[INFO] Downloading {url}...")
+                req = urllib.request.Request(url, headers=headers)
+                with urllib.request.urlopen(req, timeout=120) as resp, open(temp_ytdlp, "wb") as out_f:
+                    shutil.copyfileobj(resp, out_f)
+                prepare_downloaded_executable(temp_ytdlp)
+                ok, reason, info = validate_standalone_ytdlp(temp_ytdlp)
+                if ok:
+                    temp_ytdlp.replace(dest_ytdlp)
+                    print_success(f"Staged yt-dlp_macos v{info.get('version')} ({info.get('machine')})")
+                    ytdlp_ready = True
+                    break
                 temp_ytdlp.unlink(missing_ok=True)
                 print_error(f"Downloaded yt-dlp_macos failed validation: {reason}")
-                all_ok = False
-        except Exception as e:
-            temp_ytdlp.unlink(missing_ok=True)
-            print_error(f"Failed to download yt-dlp_macos: {e}")
+            except Exception as e:
+                temp_ytdlp.unlink(missing_ok=True)
+                print_error(f"Failed to download yt-dlp_macos from {url}: {e}")
+        if not ytdlp_ready:
             all_ok = False
 
     # 2. deno (aarch64-apple-darwin)
@@ -217,8 +281,14 @@ def stage_runtime_binaries_mac(target_dir: Path) -> bool:
         dest_bin = target_dir / bin_name
         if dest_bin.is_file() and dest_bin.stat().st_size > 0:
             prepare_downloaded_executable(dest_bin)
-            print_success(f"Existing {bin_name} ready")
-            continue
+            cur_ver = _probe_ffmpeg_version(dest_bin)
+            if cur_ver and parse_version(cur_ver) >= parse_version(MIN_FFMPEG_VERSION):
+                print_success(f"Existing {bin_name} v{cur_ver} ready")
+                continue
+            print(
+                f"[INFO] Existing {bin_name} ({cur_ver or 'unknown'}) < {MIN_FFMPEG_VERSION}; downloading latest..."
+            )
+            dest_bin.unlink(missing_ok=True)
 
         hb_cand = Path("/opt/homebrew/bin") / bin_name
         if hb_cand.is_file():
@@ -283,7 +353,7 @@ def deploy_runtime_into_app(project_runtime: Path, app_bundle: Path) -> bool:
     res_runtime.mkdir(parents=True, exist_ok=True)
 
     for item in project_runtime.iterdir():
-        if item.is_file():
+        if item.is_file() and item.suffix.lower() != ".exe":
             dst = res_runtime / item.name
             shutil.copy2(item, dst)
             prepare_downloaded_executable(dst)
@@ -333,7 +403,7 @@ def create_dmg(app_bundle: Path, release_dir: Path, version: str = __version__) 
     """Packages ChannelHarvest.app into a compressed Apple Silicon DMG with an Applications symlink."""
     print_step("Creating macOS Apple Silicon DMG")
     release_dir.mkdir(parents=True, exist_ok=True)
-    dmg_name = f"ChannelHarvest-v{version}-macOS-arm64.dmg"
+    dmg_name = f"ChannelHarvest-mac-arm64-v{version}.dmg"
     dmg_path = release_dir / dmg_name
     if dmg_path.exists():
         dmg_path.unlink()

@@ -663,6 +663,30 @@ class SettingsDialog(QDialog):
             )
         )
 
+        general_card_layout.addWidget(self._create_card_inner_divider())
+
+        # 8. YouTube Request Pacing (Anti-Rate-Limit)
+        self.request_pacing_title_lbl = QLabel(tr("settings_request_pacing_title"))
+        self.request_pacing_desc_lbl = QLabel(tr("settings_request_pacing_desc"))
+        self.request_pacing_combo = QComboBox()
+        self.request_pacing_combo.setObjectName("requestPacingCombo")
+        self.request_pacing_combo.setFixedWidth(220)
+        self.request_pacing_combo.addItem(tr("pacing_mode_auto"), "auto")
+        self.request_pacing_combo.addItem(tr("pacing_mode_safe"), "safe")
+        self.request_pacing_combo.addItem(tr("pacing_mode_off"), "off")
+        pacing_val = str(self.settings_manager.get("request_pacing_mode", "auto") or "auto").lower().strip()
+        p_idx = self.request_pacing_combo.findData(pacing_val)
+        if p_idx >= 0:
+            self.request_pacing_combo.setCurrentIndex(p_idx)
+        self.request_pacing_combo.currentIndexChanged.connect(self._on_request_pacing_changed)
+        general_card_layout.addWidget(
+            self._create_general_setting_row(
+                self.request_pacing_title_lbl,
+                self.request_pacing_desc_lbl,
+                self.request_pacing_combo,
+            )
+        )
+
         layout.addWidget(general_card)
         if not is_macos():
             layout.addWidget(self._create_divider())
@@ -1801,7 +1825,7 @@ class SettingsDialog(QDialog):
             desc_color = get_tokens(is_dark).colors.text_secondary
         else:
             desc_color = "#94a3b8" if is_dark else "#64748b"
-        for attr in ("notif_desc_lbl", "auto_scan_on_paste_desc_lbl", "skip_downloaded_media_desc_lbl", "clear_link_desc_lbl", "clear_media_list_desc_lbl", "clear_custom_folder_desc_lbl", "include_media_id_desc_lbl"):
+        for attr in ("notif_desc_lbl", "auto_scan_on_paste_desc_lbl", "skip_downloaded_media_desc_lbl", "clear_link_desc_lbl", "clear_media_list_desc_lbl", "clear_custom_folder_desc_lbl", "include_media_id_desc_lbl", "request_pacing_desc_lbl"):
             lbl = getattr(self, attr, None)
             if lbl:
                 lbl.setStyleSheet(f"font-size: 12px; color: {desc_color};")
@@ -1850,6 +1874,12 @@ class SettingsDialog(QDialog):
         self.settings_manager.set("include_media_id_in_filename", checked)
         self.settings_manager.set("include_video_id_in_filename", checked)
 
+    def _on_request_pacing_changed(self, index: int) -> None:
+        """Persists the YouTube request pacing preference."""
+        if hasattr(self, "request_pacing_combo"):
+            mode_val = self.request_pacing_combo.currentData() or "auto"
+            self.settings_manager.set("request_pacing_mode", mode_val)
+
     def _sync_general_ui_from_settings(self) -> None:
         """Synchronizes General settings toggles from the underlying SettingsManager."""
         if hasattr(self, "notif_cb"):
@@ -1868,6 +1898,13 @@ class SettingsDialog(QDialog):
         if hasattr(self, "include_media_id_cb"):
             val = self.settings_manager.get("include_media_id_in_filename", self.settings_manager.get("include_video_id_in_filename", False))
             self.include_media_id_cb.setChecked(bool(val))
+        if hasattr(self, "request_pacing_combo"):
+            pacing_val = str(self.settings_manager.get("request_pacing_mode", "auto") or "auto").lower().strip()
+            p_idx = self.request_pacing_combo.findData(pacing_val)
+            if p_idx >= 0 and self.request_pacing_combo.currentIndex() != p_idx:
+                self.request_pacing_combo.blockSignals(True)
+                self.request_pacing_combo.setCurrentIndex(p_idx)
+                self.request_pacing_combo.blockSignals(False)
 
     def _on_lang_combo_changed(self, index: int) -> None:
 
@@ -3700,6 +3737,20 @@ class SettingsDialog(QDialog):
             self.skip_downloaded_media_desc_lbl.setText(tr("settings_skip_downloaded_media_desc"))
         if hasattr(self, "skip_downloaded_media_cb"):
             self.skip_downloaded_media_cb.setText(tr("settings_skip_downloaded_media_title"))
+        if hasattr(self, "request_pacing_title_lbl"):
+            self.request_pacing_title_lbl.setText(tr("settings_request_pacing_title"))
+        if hasattr(self, "request_pacing_desc_lbl"):
+            self.request_pacing_desc_lbl.setText(tr("settings_request_pacing_desc"))
+        if hasattr(self, "request_pacing_combo"):
+            pacing_labels = {
+                "auto": tr("pacing_mode_auto"),
+                "safe": tr("pacing_mode_safe"),
+                "off": tr("pacing_mode_off"),
+            }
+            for i in range(self.request_pacing_combo.count()):
+                val = self.request_pacing_combo.itemData(i)
+                if val in pacing_labels:
+                    self.request_pacing_combo.setItemText(i, pacing_labels[val])
         if hasattr(self, "theme_lbl"):
             self.theme_lbl.setText(tr("settings_theme"))
         if hasattr(self, "lang_lbl"):

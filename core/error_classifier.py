@@ -175,6 +175,7 @@ class DownloadError:
                 "Corrupted / Incomplete Media Stream (FFmpeg)": "媒體串流損毀或不完整 (FFmpeg)",
                 "FFmpeg processing error": "FFmpeg 處理失敗",
                 "YouTube request rate limited": "請求受到頻率限制 (429)",
+                "YouTube session rate limited": "YouTube 工作階段觸發請求頻率限制",
                 "Requested range not satisfiable": "請求範圍無效 (HTTP 416)",
                 "Connection timed out": "網路連線逾時",
                 "Network connection error": "網路連線錯誤",
@@ -233,6 +234,7 @@ class DownloadError:
             "Corrupted / Incomplete Media Stream (FFmpeg)": "媒体流损坏或不完整 (FFmpeg)",
             "FFmpeg processing error": "FFmpeg 处理失败",
             "YouTube request rate limited": "请求受到频率限制 (429)",
+            "YouTube session rate limited": "YouTube 会话触发请求频率限制",
             "Requested range not satisfiable": "请求范围不可用 (HTTP 416)",
             "Connection timed out": "网络连接超时",
             "Network connection error": "网络连接错误",
@@ -369,7 +371,11 @@ class DownloadError:
                 ErrorCategory.FORMAT_ERROR: "YouTube 伺服器未提供所選擇的解析度或封裝格式。",
                 ErrorCategory.FFMPEG_ERROR: "FFmpeg 在進行音訊與視訊合併、轉檔或後期封裝處理時發生異常。",
                 ErrorCategory.RANGE_NOT_SATISFIABLE: "斷點續傳失敗：伺服器拒絕了請求的檔案位元組範圍。Channel Harvest 已自動重設損毀的暫存分塊並嘗試重新完整下載。若仍失敗，建議稍後重試。",
-                ErrorCategory.RATE_LIMITED: "YouTube 暫時對目前網路連線施加了請求頻率限制 (HTTP 429)。",
+                ErrorCategory.RATE_LIMITED: (
+                    "YouTube 暫時對目前連線工作階段施加了請求頻率限制（最長可能持續 1 小時）。"
+                    if self.title == "YouTube session rate limited"
+                    else "YouTube 暫時對目前網路連線施加了請求頻率限制 (HTTP 429)。"
+                ),
                 ErrorCategory.HTTP_403: "YouTube 伺服器暫時拒絕了視訊與音訊串流的擷取請求 (HTTP 403 Forbidden)。",
                 ErrorCategory.HTTP_404: "在遠端伺服器上未找到請求的媒體串流或資源 (HTTP 404)。",
                 ErrorCategory.HTTP_500: "YouTube 伺服器端暫時發生內部錯誤或服務無法使用 (HTTP 500)。",
@@ -493,7 +499,11 @@ class DownloadError:
             ErrorCategory.FORMAT_ERROR: "YouTube 服务器未提供所选择的分辨率或封装格式。",
             ErrorCategory.FFMPEG_ERROR: "FFmpeg 在进行音视频合并、转码或后期封装处理时发生异常。",
             ErrorCategory.RANGE_NOT_SATISFIABLE: "断点续传失败：服务器拒绝了请求的文件字节范围。Channel Harvest 已自动重置损坏的临时分块并尝试重新完整下载。若仍失败，建议稍后重试。",
-            ErrorCategory.RATE_LIMITED: "YouTube 暂时对当前网络连接施加了请求频率限制 (HTTP 429)。",
+            ErrorCategory.RATE_LIMITED: (
+                "YouTube 暂时对当前连接会话施加了请求频率限制（最长可能持续 1 小时）。"
+                if self.title == "YouTube session rate limited"
+                else "YouTube 暂时对当前网络连接施加了请求频率限制 (HTTP 429)。"
+            ),
             ErrorCategory.HTTP_403: "YouTube 服务器暂时拒绝了音视频流的拉取请求 (HTTP 403 Forbidden)。",
             ErrorCategory.HTTP_404: "在远程服务器上未找到请求的媒体流或资源 (HTTP 404)。",
             ErrorCategory.HTTP_500: "YouTube 服务器端暂时发生内部错误或服务不可用 (HTTP 500)。",
@@ -719,7 +729,11 @@ class DownloadError:
                 ErrorCategory.FORMAT_ERROR: "• 在主介面的「下載選項」中，將影片解析度調整為「最高解析度」。\n• 或嘗試將影片格式由 MOV/WEBM 改選為 MP4。",
                 ErrorCategory.FFMPEG_ERROR: "• 請前往「設定」>「下載元件」，確認 FFmpeg 元件已正常就緒。\n• 檢查目標儲存磁碟是否可寫入且有足夠的剩餘容量。",
                 ErrorCategory.RANGE_NOT_SATISFIABLE: "• 軟體已自動清理衝突的斷點續傳快取並重試。\n• 若問題依然存在，可能是該影片串流暫存下載網址已過期，建議稍後重新下載該影片。",
-                ErrorCategory.RATE_LIMITED: "• 請稍等數分鐘後再繼續下載。\n• Channel Harvest 會自動依策略退避並進行重試。",
+                ErrorCategory.RATE_LIMITED: (
+                    "• 建議在「設定」>「一般」中將「YouTube 請求節流」設為「Safe (yt-dlp -t sleep)」，加大請求間隔。\n• 請等待限流冷卻（或更換網路/IP 與重新驗證 Cookies）後，再點擊「繼續 (Resume)」重試目前項目。"
+                    if self.title == "YouTube session rate limited"
+                    else "• 請稍等數分鐘後再繼續下載。\n• Channel Harvest 會自動依策略退避並進行重試。"
+                ),
                 ErrorCategory.HTTP_403: "• 請稍後重試，或避免同時並行下載大量影片。\n• 若頻繁出現，建議在「設定」>「YOUTUBE 登入驗證」中匯入瀏覽器 Cookies。",
                 ErrorCategory.HTTP_404: "• 請在瀏覽器中檢查該影片是否已被刪除或替換。\n• 重新掃描頻道或重新整理影片列表後重試。",
                 ErrorCategory.HTTP_500: "• YouTube 伺服器目前可能正遭遇短暫故障。\n• 軟體會自動重試，您也可以稍後再次嘗試。",
@@ -943,7 +957,11 @@ class DownloadError:
             ErrorCategory.FORMAT_ERROR: "• 在主界面的“下载选项”中，将视频分辨率调整为“最高分辨率”。\n• 或尝试将视频格式由 MOV/WEBM 改选为 MP4。",
             ErrorCategory.FFMPEG_ERROR: "• 请前往“设置”>“下载组件”，确认 FFmpeg 组件已正常就绪。\n• 检查目标保存磁盘是否可写且有足够的剩余容量。",
             ErrorCategory.RANGE_NOT_SATISFIABLE: "• 软件已自动清理冲突的断点续传缓存并重试。\n• 若问题依然存在，可能是该视频流临时下载地址已过期，建议稍后重新下载该视频。",
-            ErrorCategory.RATE_LIMITED: "• 请稍等几分钟后再继续下载。\n• Channel Harvest 会自动按策略退避并进行重试。",
+            ErrorCategory.RATE_LIMITED: (
+                "• 建议在“设置”>“常规”中将“YouTube 请求节流”设为“Safe (yt-dlp -t sleep)”，加大请求间隔。\n• 请等待限流冷却（或切换网络/IP 与重新验证 Cookie）后，再点击“继续 (Resume)”重试当前条目。"
+                if self.title == "YouTube session rate limited"
+                else "• 请稍等几分钟后再继续下载。\n• Channel Harvest 会自动按策略退避并进行重试。"
+            ),
             ErrorCategory.HTTP_403: "• 请稍后重试，或避免同时并发下载大量视频。\n• 若频繁出现，建议在“设置”>“YOUTUBE 登录”中导入浏览器 Cookie。",
             ErrorCategory.HTTP_404: "• 请在浏览器中检查该视频是否已被删除或替换。\n• 重新扫描频道或刷新视频列表后重试。",
             ErrorCategory.HTTP_500: "• YouTube 服务器当前可能正遭遇短暂故障。\n• 软件会自动重试，您也可以稍后再次尝试。",
@@ -1757,6 +1775,30 @@ class ErrorClassifier:
             )
 
         # ---------------------------------------------------------------------
+        # 8.5 YouTube Session Rate Limit (Checked before Video Unavailable)
+        # ---------------------------------------------------------------------
+        if cls.is_session_rate_limited(low):
+            return DownloadError(
+                category=ErrorCategory.RATE_LIMITED,
+                title="YouTube session rate limited",
+                user_message="The current YouTube session has been rate-limited due to frequent requests (may last up to an hour).",
+                suggested_action=(
+                    "• Set 'YouTube Request Pacing' to 'Safe (yt-dlp -t sleep)' in Settings > General to slow down requests.\n"
+                    "• Wait for the rate-limit cooldown (or switch network/IP / refresh cookies), then click Resume to retry this item."
+                ),
+                technical_details=sanitized_raw,
+                component="yt-dlp",
+                stage=st,
+                http_status=http_code or 429,
+                retryable=True,
+                concise_status="Paused — Rate limited",
+                raw_error=sanitized_raw,
+                video_id=video_id,
+                video_title=video_title,
+                platform=plat,
+            )
+
+        # ---------------------------------------------------------------------
         # 9. Region / Geo Restriction (Checked before generic unavailability)
         # ---------------------------------------------------------------------
         if any(term in low for term in (
@@ -2385,10 +2427,29 @@ class ErrorClassifier:
         ))
 
     @classmethod
+    def is_session_rate_limited(cls, raw_error: str) -> bool:
+        """
+        Detects YouTube session-level rate-limit errors that masquerade as
+        'Video unavailable. This content isn't available, try again later.'
+        """
+        normalized = re.sub(r"\s+", " ", str(raw_error or "")).lower().strip()
+        return any(term in normalized for term in (
+            "session has been rate-limited",
+            "session has been rate limited",
+            "rate-limited by youtube",
+            "rate limited by youtube",
+            "this content isn't available, try again later",
+            "this content is not available, try again later",
+            "exceeding the rate limit",
+            "use -t sleep to add a delay",
+            "use -t sleep",
+        ))
+
+    @classmethod
     def is_unavailable_video(cls, raw_error: str) -> bool:
         """Determines whether an error message specifically denotes a deleted or unavailable video."""
         low = str(raw_error or "").lower()
-        if cls.is_private_video(low):
+        if cls.is_private_video(low) or cls.is_session_rate_limited(low):
             return False
         # Region restrictions should not be lumped into general unavailable
         if any(term in low for term in (

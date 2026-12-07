@@ -740,6 +740,17 @@ class YtDlpEngine:
             # Enable official remote components fallback for challenge solver
             opts["remote_components"] = ["ejs:github"]
 
+            # Apply YouTube request pacing aligned with yt-dlp `-t sleep`
+            pacing_mode = (
+                str(getattr(settings, "request_pacing_mode", "auto") or "auto").lower().strip()
+                if settings is not None
+                else "auto"
+            )
+            if pacing_mode != "off":
+                opts["sleep_interval_requests"] = 0.75
+            if pacing_mode == "safe":
+                opts["sleep_interval_subtitles"] = 5
+
         # 2. Resolve platform-scoped authentication
         resolved_auth = auth_config
         platform_name = platform_str.capitalize()
@@ -1050,11 +1061,29 @@ class YtDlpEngine:
         scale_factor: float = 1.0,
         step_label: str = "",
     ) -> Callable[[Dict[str, Any]], None]:
+        max_percent = scale_start
+
+        def _resolve_stream_slice(d: Dict[str, Any]) -> Tuple[float, float, float]:
+            if step_label == "Audio":
+                return 0.0, 90.0, 92.0
+            info = d.get("info_dict") or {}
+            if isinstance(info, dict):
+                vcodec = info.get("vcodec")
+                acodec = info.get("acodec")
+                if vcodec and vcodec != "none" and (not acodec or acodec == "none"):
+                    return 0.0, 65.0, 65.0
+                if acodec and acodec != "none" and (not vcodec or vcodec == "none"):
+                    return 65.0, 25.0, 92.0
+            return 0.0, 90.0, 92.0
+
         def ytdlp_progress_hook(d: Dict[str, Any]) -> None:
+            nonlocal max_percent
             if cancel_check and cancel_check():
                 raise DownloadCancelledException("Download cancelled by user.")
 
             status = d.get("status")
+            stream_start, stream_span, finish_pct = _resolve_stream_slice(d)
+
             if status == "downloading":
                 downloaded_bytes = d.get("downloaded_bytes") or 0
                 total_bytes = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
@@ -1063,8 +1092,10 @@ class YtDlpEngine:
                 if total_bytes > 0:
                     raw_percent = min(100.0, (downloaded_bytes / total_bytes) * 100.0)
 
-                # Scale download up to 90% of current slice so post-processing has dedicated progress headroom
-                scaled_percent = scale_start + (raw_percent * 0.90 * scale_factor)
+                # Scale download within current stream slice and keep monotonic across video+audio sub-streams
+                local_pct = stream_start + (raw_percent / 100.0) * stream_span
+                scaled_percent = max(max_percent, scale_start + (local_pct * scale_factor))
+                max_percent = scaled_percent
 
                 speed_str = format_speed(d.get("speed"))
                 eta_str = format_eta(d.get("eta"))
@@ -1083,10 +1114,12 @@ class YtDlpEngine:
                     })
 
             elif status == "finished":
+                scaled_finish = max(max_percent, scale_start + (finish_pct * scale_factor))
+                max_percent = scaled_finish
                 if progress_callback:
                     progress_callback({
                         "status": "processing",
-                        "percent": scale_start + (92.0 * scale_factor),
+                        "percent": scaled_finish,
                         "downloaded_str": format_bytes(d.get("downloaded_bytes")),
                         "total_str": format_bytes(d.get("total_bytes")),
                         "speed": "-- MB/s",
@@ -1095,6 +1128,9 @@ class YtDlpEngine:
                     })
 
         return ytdlp_progress_hook
+
+    # Pre-download postprocessors run before media bytes are fetched and must not advance completion %.
+    _PRE_DOWNLOAD_POSTPROCESSORS = frozenset({"TitleSanitizer", "MovCompatibility"})
 
     @staticmethod
     def _create_postprocessor_hook(
@@ -1112,13 +1148,20 @@ class YtDlpEngine:
                 return
 
             pp_name = d.get("postprocessor", "")
+            if pp_name in YtDlpEngine._PRE_DOWNLOAD_POSTPROCESSORS:
+                return
             op_map = {
                 "Merger": "Merging streams",
                 "VideoConvertor": "Converting video",
+                "FFmpegVideoConvertor": "Converting video",
+                "FFmpegVideoRemuxer": "Converting video",
                 "ExtractAudio": "Extracting audio",
+                "FFmpegExtractAudio": "Extracting audio",
                 "FFmpegMetadata": "Writing metadata",
                 "FixupM3u8": "Fixing stream container",
                 "FixupMP4": "Fixing MP4 container",
+                "FixupTimestamp": "Fixing container",
+                "FixupDuration": "Fixing container",
                 "MoveFiles": "Finalizing file",
             }
             op_label = op_map.get(pp_name, pp_name or "Processing")

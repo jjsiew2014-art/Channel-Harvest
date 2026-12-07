@@ -461,6 +461,26 @@ QComboBox QAbstractItemView::item:disabled {
     background-color: transparent;
 }
 
+QComboBox#tableFilterCombo {
+    background-color: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    padding: 3px 22px 3px 8px;
+    font-size: 12px;
+    font-weight: 500;
+    color: #0f172a;
+    min-height: 20px;
+}
+
+QComboBox#tableFilterCombo:hover {
+    border-color: #94a3b8;
+    background-color: #f8fafc;
+}
+
+QComboBox#tableFilterCombo:focus {
+    border: 2px solid #0066cc;
+}
+
 /* Push Buttons (Default Base) */
 QPushButton {
     background-color: #ffffff;
@@ -1437,6 +1457,26 @@ QComboBox QAbstractItemView {
 QComboBox QAbstractItemView::item:disabled {
     color: #64748b;
     background-color: transparent;
+}
+
+QComboBox#tableFilterCombo {
+    background-color: #1e293b;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 3px 22px 3px 8px;
+    font-size: 12px;
+    font-weight: 500;
+    color: #f8fafc;
+    min-height: 20px;
+}
+
+QComboBox#tableFilterCombo:hover {
+    border-color: #475569;
+    background-color: #273449;
+}
+
+QComboBox#tableFilterCombo:focus {
+    border: 2px solid #0284c7;
 }
 
 /* Push Buttons (Default Base) */

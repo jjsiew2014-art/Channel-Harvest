@@ -27,6 +27,7 @@ import zipfile
 import logging
 import threading
 import subprocess
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -127,13 +128,16 @@ class RuntimeManager:
     GALLERYDL_GITHUB_API = "https://api.github.com/repos/mikf/gallery-dl/releases/latest"
 
     DENO_GITHUB_API = "https://api.github.com/repos/denoland/deno/releases/latest"
+    DENO_LATEST_TXT_URL = "https://dl.deno.land/release-latest.txt"
+    DENO_GITHUB_LATEST_WEB_URL = "https://github.com/denoland/deno/releases/latest"
     DENO_WIN_ASSET_NAME = "deno-x86_64-pc-windows-msvc.zip"
     DENO_MAC_ARM64_ASSET_NAME = "deno-aarch64-apple-darwin.zip"
 
     FFMPEG_GYAN_VERSION_URL = "https://www.gyan.dev/ffmpeg/builds/release-version"
     FFMPEG_GYAN_DOWNLOAD_URL = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
     FFMPEG_BTBN_GITHUB_API = "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/latest"
-    FFMPEG_MAC_ARM64_INFO_URL = "https://ffmpeg.martin-riedl.de/info/ffmpeg/macos/arm64/release"
+    FFMPEG_MAC_ARM64_INFO_URL = "https://ffmpeg.martin-riedl.de/info/history/macos/arm64/release"
+    FFMPEG_MAC_HOME_URL = "https://ffmpeg.martin-riedl.de/"
     FFMPEG_MAC_ARM64_DOWNLOAD_URL = "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.zip"
     FFPROBE_MAC_ARM64_DOWNLOAD_URL = "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffprobe.zip"
 
@@ -554,6 +558,67 @@ class RuntimeManager:
     # -------------------------------------------------------------------------
 
     @classmethod
+    def _fetch_macos_ffmpeg_latest_version(cls, headers: Dict[str, str], timeout: int = 8) -> Tuple[str, str]:
+        """Queries Martin Riedl's FFmpeg build server for the latest macOS arm64 release version."""
+        last_err = ""
+
+        # 1. Primary: History page (or JSON if returned)
+        try:
+            req = urllib.request.Request(cls.FFMPEG_MAC_ARM64_INFO_URL, headers=headers)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if resp.status == 200:
+                    body = resp.read().decode("utf-8", errors="replace")
+                    if body.lstrip().startswith("{"):
+                        data = json.loads(body)
+                        m = re.search(r"(\d+\.\d+(?:\.\d+)*)", str(data.get("version", "")))
+                        if m:
+                            return m.group(1), ""
+                    matches = re.findall(r"/info/detail/macos/arm64/\d+_(\d+(?:\.\d+)*)", body)
+                    if matches:
+                        return max(matches, key=parse_version), ""
+        except Exception as e:
+            last_err = str(e)
+            _log_runtime(f"[FFMPEG] macOS history check failed: {e}")
+
+        # 2. Fallback: Inspect redirect Location header from latest release download URL without downloading zip
+        class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+                return None
+
+        try:
+            opener = urllib.request.build_opener(_NoRedirectHandler)
+            req = urllib.request.Request(cls.FFMPEG_MAC_ARM64_DOWNLOAD_URL, headers=headers)
+            try:
+                with opener.open(req, timeout=timeout) as resp:
+                    loc = resp.geturl()
+            except urllib.error.HTTPError as redir_err:
+                if redir_err.code in (301, 302, 303, 307, 308):
+                    loc = redir_err.headers.get("Location", "")
+                else:
+                    raise
+            m = re.search(r"/download/macos/arm64/\d+_(\d+(?:\.\d+)*)/", loc or "")
+            if m:
+                return m.group(1), ""
+        except Exception as e:
+            last_err = str(e)
+            _log_runtime(f"[FFMPEG] macOS redirect check failed: {e}")
+
+        # 3. Fallback: Homepage release links
+        try:
+            req = urllib.request.Request(cls.FFMPEG_MAC_HOME_URL, headers=headers)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if resp.status == 200:
+                    body = resp.read().decode("utf-8", errors="replace")
+                    matches = re.findall(r"/download/macos/arm64/\d+_(\d+(?:\.\d+)*)/ffmpeg\.zip", body)
+                    if matches:
+                        return max(matches, key=parse_version), ""
+        except Exception as e:
+            last_err = str(e)
+            _log_runtime(f"[FFMPEG] macOS homepage check failed: {e}")
+
+        return "", f"Could not check macOS FFmpeg updates: {last_err or 'Version not found'}"
+
+    @classmethod
     def check_component_update(cls, key: str, timeout: int = 8) -> ComponentInfo:
         """Checks official release channels for a specific component."""
         headers = {"User-Agent": "ChannelHarvest-Downloader/1.0"}
@@ -610,16 +675,10 @@ class RuntimeManager:
                     info.error_message = err or "Unable to contact update server"
 
             elif key == cls.KEY_DENO:
-                latest_v = ""
-                err = ""
-                try:
-                    req = urllib.request.Request(cls.DENO_GITHUB_API, headers=headers)
-                    with urllib.request.urlopen(req, timeout=timeout) as resp:
-                        if resp.status == 200:
-                            data = json.loads(resp.read().decode("utf-8"))
-                            latest_v = str(data.get("tag_name", "")).lstrip("v")
-                except Exception as gh_err:
-                    err = f"Could not check Deno updates: {gh_err}"
+                deno_asset_name = get_deno_release_asset_name()
+                latest_v, _, err = cls._fetch_deno_latest_release(
+                    headers, deno_asset_name, timeout=timeout
+                )
 
                 if latest_v:
                     info.latest_version = latest_v
@@ -635,17 +694,7 @@ class RuntimeManager:
                 latest_v = ""
                 err = ""
                 if is_macos():
-                    try:
-                        req = urllib.request.Request(cls.FFMPEG_MAC_ARM64_INFO_URL, headers=headers)
-                        with urllib.request.urlopen(req, timeout=timeout) as resp:
-                            if resp.status == 200:
-                                data = json.loads(resp.read().decode("utf-8"))
-                                ver_raw = str(data.get("version", ""))
-                                m = re.search(r"(\d+\.\d+(?:\.\d+)?)", ver_raw)
-                                if m:
-                                    latest_v = m.group(1)
-                    except Exception as mac_ff_err:
-                        err = f"Could not check macOS FFmpeg updates: {mac_ff_err}"
+                    latest_v, err = cls._fetch_macos_ffmpeg_latest_version(headers, timeout=timeout)
                 else:
                     # Try Gyan.dev release-version endpoint
                     try:
@@ -856,6 +905,76 @@ class RuntimeManager:
             return False, "", f"Failed to update EJS: {e}"
 
     @classmethod
+    def _fetch_deno_latest_release(
+        cls, headers: dict, asset_name: str, timeout: int = 8
+    ) -> Tuple[str, str, str]:
+        """Resolve latest Deno version and zip URL without relying solely on rate-limited GitHub API.
+
+        Returns ``(version, download_url, error_message)``.
+        """
+        last_err = ""
+
+        # 1. Try GitHub API first (exact asset URL + tag_name)
+        try:
+            req = urllib.request.Request(cls.DENO_GITHUB_API, headers=headers)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if resp.status == 200:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    tag_name = str(data.get("tag_name", "")).lstrip("v").strip()
+                    if tag_name:
+                        asset_url = ""
+                        for asset in data.get("assets", []):
+                            if asset.get("name") == asset_name:
+                                asset_url = str(asset.get("browser_download_url", "") or "")
+                                break
+                        if not asset_url:
+                            asset_url = (
+                                f"https://github.com/denoland/deno/releases/download/"
+                                f"v{tag_name}/{asset_name}"
+                            )
+                        return tag_name, asset_url, ""
+        except Exception as e:
+            last_err = str(e)
+
+        # 2. Fallback: dl.deno.land/release-latest.txt (unrate-limited official endpoint)
+        try:
+            req = urllib.request.Request(cls.DENO_LATEST_TXT_URL, headers=headers)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                if resp.status == 200:
+                    body = resp.read().decode("utf-8", errors="ignore").strip()
+                    m = re.search(r"v?(\d+\.\d+\.\d+(?:[.-]\w+)*)", body)
+                    if m:
+                        version = m.group(1)
+                        dl_url = f"https://dl.deno.land/release/v{version}/{asset_name}"
+                        return version, dl_url, ""
+        except Exception as e:
+            if not last_err:
+                last_err = str(e)
+
+        # 3. Fallback: GitHub web redirect /releases/latest -> /releases/tag/vX.Y.Z
+        try:
+            req = urllib.request.Request(cls.DENO_GITHUB_LATEST_WEB_URL, headers=headers)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                final_url = resp.geturl()
+                m = re.search(r"/tag/v?(\d+\.\d+\.\d+(?:[.-]\w+)*)", final_url)
+                if m:
+                    version = m.group(1)
+                    dl_url = (
+                        f"https://github.com/denoland/deno/releases/download/"
+                        f"v{version}/{asset_name}"
+                    )
+                    return version, dl_url, ""
+        except Exception as e:
+            if not last_err:
+                last_err = str(e)
+
+        return (
+            "",
+            "",
+            f"Could not check Deno updates: {last_err or 'Unable to contact update server'}",
+        )
+
+    @classmethod
     def _install_deno_update(cls) -> Tuple[bool, str, str]:
         """Downloads official Deno zip, verifies deno --version, and atomically replaces it."""
         headers = {"User-Agent": "ChannelHarvest-Downloader/1.0"}
@@ -863,25 +982,12 @@ class RuntimeManager:
         deno_bin_name = executable_name("deno")
 
         # 1. Fetch latest release info to get asset download URL
-        try:
-            req = urllib.request.Request(cls.DENO_GITHUB_API, headers=headers)
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-
-            asset_url = None
-            tag_name = str(data.get("tag_name", "")).lstrip("v")
-            for asset in data.get("assets", []):
-                if asset.get("name") == deno_asset_name:
-                    asset_url = asset.get("browser_download_url")
-                    break
-
-            if not asset_url:
-                # Direct fallback URL
-                asset_url = f"https://github.com/denoland/deno/releases/download/v{tag_name}/{deno_asset_name}"
-
-        except Exception as e:
-            _log_runtime(f"[DENO] Failed to query release assets: {e}")
-            return False, "", f"Failed to locate Deno download URL: {e}"
+        tag_name, asset_url, err = cls._fetch_deno_latest_release(
+            headers, deno_asset_name, timeout=15
+        )
+        if not asset_url:
+            _log_runtime(f"[DENO] Failed to query release assets: {err}")
+            return False, "", f"Failed to locate Deno download URL: {err}"
 
         # 2. Determine target directories
         runtime_dir = get_runtime_dir()
@@ -1066,7 +1172,9 @@ class RuntimeManager:
 
             # Parse new version
             first_line = test_proc.stdout.strip().splitlines()[0]
-            m = re.search(r"ffmpeg\s+version\s+([0-9A-Za-z_\.\-]+)", first_line, re.IGNORECASE)
+            m = re.search(r"ffmpeg\s+version\s+(\d+\.\d+(?:\.\d+)?)", first_line, re.IGNORECASE)
+            if not m:
+                m = re.search(r"ffmpeg\s+version\s+([0-9A-Za-z_\.\-]+)", first_line, re.IGNORECASE)
             new_ver = m.group(1) if m else "Updated"
 
             # Atomically swap ffmpeg.exe

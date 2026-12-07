@@ -108,6 +108,19 @@ def is_protected_system_dir(path: Optional[Union[str, Path]]) -> bool:
     return False
 
 
+def get_default_download_dir() -> Path:
+    """
+    Returns the default Save To directory for the current OS:
+    - macOS: ~/Downloads
+    - Windows / others: ~/Downloads/Channel Harvest
+    """
+    from core.os_compat import is_macos
+    downloads_dir = Path.home() / "Downloads"
+    if is_macos():
+        return downloads_dir
+    return downloads_dir / "Channel Harvest"
+
+
 def get_temp_dir() -> Path:
     """
     Returns a dedicated, writable per-user temporary directory for Channel Harvest.

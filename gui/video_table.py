@@ -26,8 +26,10 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMenu,
     QStackedWidget,
+    QComboBox,
+    QSizePolicy,
 )
-from core.models import VideoItem, VideoStatus
+from core.models import VideoItem, VideoStatus, MediaType
 from core.i18n import I18nManager, tr
 
 
@@ -69,6 +71,30 @@ class VideoTableWidget(QWidget):
     selection_changed = Signal(int, int)
     table_cleared = Signal()
 
+    STATUS_FILTER_OPTIONS = (
+        ("all", "filter_status_all"),
+        ("ready", "filter_status_ready"),
+        ("completed", "filter_status_completed"),
+        ("failed", "filter_status_failed"),
+        ("skipped", "filter_status_skipped"),
+        ("in_progress", "filter_status_in_progress"),
+        ("cancelled", "filter_status_cancelled"),
+        ("unavailable", "filter_status_unavailable"),
+    )
+
+    DURATION_FILTER_OPTIONS = (
+        ("all", "filter_duration_all"),
+        ("under_1m", "filter_duration_under_1m"),
+        ("under_3m", "filter_duration_under_3m"),
+        ("under_5m", "filter_duration_under_5m"),
+        ("under_10m", "filter_duration_under_10m"),
+        ("under_30m", "filter_duration_under_30m"),
+        ("under_60m", "filter_duration_under_60m"),
+        ("over_60m", "filter_duration_over_60m"),
+        ("photo", "filter_duration_photo"),
+        ("unknown", "filter_duration_unknown"),
+    )
+
     # Column index constants
     COL_SELECT = 0
     COL_INDEX = 1
@@ -97,8 +123,7 @@ class VideoTableWidget(QWidget):
         from core.os_compat import is_macos
         self._is_mac = is_macos()
 
-        # 1. Unified High-Efficiency Action Toolbar (Responsive on narrow macOS panes)
-        from PySide6.QtWidgets import QSizePolicy
+        # 1. Unified High-Efficiency Action Toolbar (Platform-tailored Windows & macOS layouts)
         toolbar_wrapper = QVBoxLayout()
         toolbar_wrapper.setContentsMargins(2, 0, 2, 2)
         toolbar_wrapper.setSpacing(6)
@@ -110,6 +135,10 @@ class VideoTableWidget(QWidget):
         self._toolbar_bottom_row = QHBoxLayout()
         self._toolbar_bottom_row.setContentsMargins(0, 0, 0, 0)
         self._toolbar_bottom_row.setSpacing(6)
+
+        self._filter_bar_row = QHBoxLayout()
+        self._filter_bar_row.setContentsMargins(0, 0, 0, 0)
+        self._filter_bar_row.setSpacing(6)
 
         # Counter: "0 videos found • 0 selected"
         self.found_label = QLabel("0 media found")
@@ -175,15 +204,72 @@ class VideoTableWidget(QWidget):
             )
         self.search_input.textChanged.connect(self._on_search_changed)
 
+        # Status & Duration Dropdown Filters
+        combo_h = 26 if self._is_mac else 28
+        self.filter_label = QLabel(tr("filter_label"))
+        self.filter_label.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+
+        self.status_filter_combo = QComboBox()
+        self.status_filter_combo.setObjectName("tableFilterCombo")
+        self.status_filter_combo.setMinimumHeight(combo_h)
+        self.status_filter_combo.setMaximumHeight(combo_h)
+        self.status_filter_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.status_filter_combo.setMinimumWidth(132 if self._is_mac else 134)
+        self.status_filter_combo.setToolTip(tr("filter_status_tooltip"))
+        for key, i18n_key in self.STATUS_FILTER_OPTIONS:
+            self.status_filter_combo.addItem(tr(i18n_key), key)
+        self.status_filter_combo.currentIndexChanged.connect(self._on_filter_changed)
+
+        self.duration_filter_combo = QComboBox()
+        self.duration_filter_combo.setObjectName("tableFilterCombo")
+        self.duration_filter_combo.setMinimumHeight(combo_h)
+        self.duration_filter_combo.setMaximumHeight(combo_h)
+        self.duration_filter_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.duration_filter_combo.setMinimumWidth(128 if self._is_mac else 130)
+        self.duration_filter_combo.setToolTip(tr("filter_duration_tooltip"))
+        for key, i18n_key in self.DURATION_FILTER_OPTIONS:
+            self.duration_filter_combo.addItem(tr(i18n_key), key)
+        self.duration_filter_combo.currentIndexChanged.connect(self._on_filter_changed)
+
+        self.reset_filters_btn = QPushButton(tr("filter_reset"))
+        self.reset_filters_btn.setObjectName(btn_obj_name)
+        self.reset_filters_btn.setMinimumHeight(btn_min_h)
+        self.reset_filters_btn.setMaximumHeight(combo_h)
+        self.reset_filters_btn.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        if not self._is_mac:
+            self.reset_filters_btn.setStyleSheet("font-size: 12px; padding: 3px 10px;")
+        self.reset_filters_btn.setToolTip(tr("filter_reset_tooltip"))
+        self.reset_filters_btn.setVisible(False)
+        self.reset_filters_btn.clicked.connect(self.reset_filters)
+
         self._toolbar_compact = False
+        self._win_toolbar_compact = False
         self._toolbar_top_row.addWidget(self.select_all_btn)
         self._toolbar_top_row.addWidget(self.deselect_btn)
         self._toolbar_top_row.addWidget(self.clear_btn)
         self._toolbar_top_row.addStretch(1)
-        self._toolbar_top_row.addWidget(self.search_input)
+
+        if self._is_mac:
+            # macOS Master-Inspector layout: keep action + search on top row,
+            # and place dedicated sleek filter strip beneath it so narrow panes never clip.
+            self._toolbar_top_row.addWidget(self.search_input)
+            self._filter_bar_row.addWidget(self.filter_label)
+            self._filter_bar_row.addWidget(self.status_filter_combo)
+            self._filter_bar_row.addWidget(self.duration_filter_combo)
+            self._filter_bar_row.addWidget(self.reset_filters_btn)
+            self._filter_bar_row.addStretch(1)
+        else:
+            # Windows full-width layout: pack filter dropdowns alongside search on the single top row
+            # to preserve vertical table height; wraps cleanly to _filter_bar_row when window < 1020px.
+            self.filter_label.setVisible(False)
+            self._toolbar_top_row.addWidget(self.status_filter_combo)
+            self._toolbar_top_row.addWidget(self.duration_filter_combo)
+            self._toolbar_top_row.addWidget(self.reset_filters_btn)
+            self._toolbar_top_row.addWidget(self.search_input)
 
         toolbar_wrapper.addLayout(self._toolbar_top_row)
         toolbar_wrapper.addLayout(self._toolbar_bottom_row)
+        toolbar_wrapper.addLayout(self._filter_bar_row)
         layout.addLayout(toolbar_wrapper)
 
         # 2. View Stack: Empty State vs. Table Widget
@@ -291,6 +377,44 @@ class VideoTableWidget(QWidget):
         super().resizeEvent(event)
         if getattr(self, "_is_mac", False):
             self._relayout_toolbar(event.size().width())
+        else:
+            self._relayout_windows_toolbar(event.size().width())
+
+    def _relayout_windows_toolbar(self, width: int) -> None:
+        """Switches the Windows toolbar between 1-row (wide) and 2-row (narrow < 1020px) layout."""
+        compact = width < 1020
+        if compact == getattr(self, "_win_toolbar_compact", False):
+            return
+        self._win_toolbar_compact = compact
+        filter_widgets = (
+            self.status_filter_combo,
+            self.duration_filter_combo,
+            self.reset_filters_btn,
+            self.search_input,
+        )
+        if compact:
+            for w in filter_widgets:
+                self._toolbar_top_row.removeWidget(w)
+            self.filter_label.setVisible(True)
+            self._filter_bar_row.addWidget(self.filter_label)
+            self._filter_bar_row.addWidget(self.status_filter_combo)
+            self._filter_bar_row.addWidget(self.duration_filter_combo)
+            self._filter_bar_row.addWidget(self.reset_filters_btn)
+            self._filter_bar_row.addStretch(1)
+            self._filter_bar_row.addWidget(self.search_input)
+        else:
+            while self._filter_bar_row.count():
+                item = self._filter_bar_row.takeAt(0)
+                if item.widget():
+                    item.widget().setParent(self)
+            self.filter_label.setVisible(False)
+            for w in filter_widgets:
+                self._toolbar_top_row.removeWidget(w)
+            while self._toolbar_top_row.count() > 7:
+                self._toolbar_top_row.takeAt(self._toolbar_top_row.count() - 1)
+            self._toolbar_top_row.addStretch(1)
+            for w in filter_widgets:
+                self._toolbar_top_row.addWidget(w)
 
     def _relayout_toolbar(self, width: int) -> None:
         """Switches the media toolbar between 1-row and 2-row layout when narrow."""
@@ -329,9 +453,15 @@ class VideoTableWidget(QWidget):
             c = get_tokens(ThemeManager.is_dark()).colors
             self._sep_dot.setStyleSheet(f"color: {c.text_tertiary}; font-size: 12px; font-weight: 600;")
             self.selected_label.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {c.accent};")
+            if hasattr(self, "filter_label"):
+                self.filter_label.setStyleSheet(f"color: {c.text_secondary}; font-size: 12px; font-weight: 500;")
         else:
             self._sep_dot.setStyleSheet("color: #64748b; font-size: 12px; font-weight: bold;")
             self.selected_label.setStyleSheet("font-size: 13px; font-weight: 600; color: #0284c7;")
+            if hasattr(self, "filter_label"):
+                from gui.styles import ThemeManager
+                lbl_col = "#94a3b8" if ThemeManager.is_dark() else "#475569"
+                self.filter_label.setStyleSheet(f"color: {lbl_col}; font-size: 12px; font-weight: 600;")
 
     def update_theme(self) -> None:
         """Refreshes theme-dependent colors and vector icons in VideoTableWidget."""
@@ -627,11 +757,8 @@ class VideoTableWidget(QWidget):
         else:
             self.view_stack.setCurrentWidget(self.empty_widget)
 
-        # Apply active search query if any
-        if self.search_input.text().strip():
-            self._on_search_changed(self.search_input.text())
-        else:
-            self._update_counts()
+        # Apply active search query and dropdown filters if any
+        self._apply_filters()
 
     def get_selected_videos(self) -> List[VideoItem]:
         """Returns the list of VideoItem instances that are currently checked."""
@@ -688,6 +815,8 @@ class VideoTableWidget(QWidget):
 
                     self._apply_status_styling(status_item, new_status)
                 break
+        if self._has_active_filters():
+            self._apply_filters()
 
     def update_video_subtitle_status(self, video_id: str, new_subtitle_status: str, tooltip: str = "") -> None:
         """Updates the subtitle column and styling for a specific video row."""
@@ -717,6 +846,8 @@ class VideoTableWidget(QWidget):
                     status_item.setData(Qt.ItemDataRole.UserRole, VideoStatus.WAITING)
                     status_item.setText(I18nManager.get_status_label(VideoStatus.WAITING))
                     self._apply_status_styling(status_item, VideoStatus.WAITING)
+        if self._has_active_filters():
+            self._apply_filters()
 
     def set_image_only_mode(self, enabled: bool) -> None:
         """
@@ -782,33 +913,214 @@ class VideoTableWidget(QWidget):
         self._update_counts()
 
     def clear_table(self) -> None:
-        """Clears all video rows from the table."""
+        """Clears all video rows from the table and resets active filters."""
         self.table.blockSignals(True)
         self.table.setRowCount(0)
         self._videos.clear()
+        self.search_input.blockSignals(True)
         self.search_input.clear()
+        self.search_input.blockSignals(False)
+        self.status_filter_combo.blockSignals(True)
+        self.status_filter_combo.setCurrentIndex(0)
+        self.status_filter_combo.blockSignals(False)
+        self.duration_filter_combo.blockSignals(True)
+        self.duration_filter_combo.setCurrentIndex(0)
+        self.duration_filter_combo.blockSignals(False)
+        self.reset_filters_btn.setVisible(False)
         self.table.blockSignals(False)
         self._update_counts()
         self.view_stack.setCurrentWidget(self.empty_widget)
         self.table_cleared.emit()
 
-    def _on_search_changed(self, text: str) -> None:
-        """Filters table rows in real-time by video title or video ID."""
-        query = text.strip().lower()
-        visible_count = 0
+    def _has_active_filters(self) -> bool:
+        """Returns True if search query or any dropdown filter is currently active."""
+        has_query = bool(self.search_input.text().strip())
+        status_key = self.status_filter_combo.currentData() if hasattr(self, "status_filter_combo") else "all"
+        dur_key = self.duration_filter_combo.currentData() if hasattr(self, "duration_filter_combo") else "all"
+        return has_query or (status_key not in (None, "all")) or (dur_key not in (None, "all"))
+
+    @staticmethod
+    def _parse_duration_seconds(video: Optional[VideoItem], dur_item: Optional[QTableWidgetItem]) -> Optional[int]:
+        """Extracts numeric duration in seconds from table item, VideoItem, or formatted duration text."""
+        if video is not None and getattr(video, "media_type", MediaType.VIDEO) == MediaType.PHOTO:
+            return None
+        if dur_item is not None:
+            raw_num = dur_item.data(Qt.ItemDataRole.UserRole)
+            if isinstance(raw_num, (int, float)) and raw_num > 0:
+                return int(raw_num)
+        if video is not None:
+            if video.duration_seconds is not None and video.duration_seconds > 0:
+                return int(video.duration_seconds)
+            dur_str = str(getattr(video, "duration", "") or "").strip()
+            if dur_str and ":" in dur_str:
+                parts = dur_str.split(":")
+                try:
+                    nums = [int(p) for p in parts]
+                    if len(nums) == 2:
+                        return nums[0] * 60 + nums[1]
+                    if len(nums) == 3:
+                        return nums[0] * 3600 + nums[1] * 60 + nums[2]
+                except ValueError:
+                    pass
+        return None
+
+    @staticmethod
+    def _matches_status_filter(video: Optional[VideoItem], raw_status: str, filter_key: str) -> bool:
+        """Evaluates whether a table row satisfies the selected Status dropdown option."""
+        if not filter_key or filter_key == "all":
+            return True
+
+        st = str(raw_status or "").strip()
+        low = st.lower()
+        is_inacc = bool(video is not None and video.is_inaccessible)
+
+        if filter_key == "unavailable":
+            return is_inacc or any(
+                t in low for t in (
+                    "private", "unavailable", "deleted",
+                    "私享", "私密", "私人", "不可用", "已删除", "已刪除", "無法播放", "無法存取",
+                )
+            )
+
+        if filter_key == "completed":
+            return st == VideoStatus.COMPLETED or "complete" in low or "已完成" in low
+
+        if filter_key == "failed":
+            return (
+                st == VideoStatus.FAILED
+                or "fail" in low
+                or "error" in low
+                or "失败" in low
+                or "失敗" in low
+            )
+
+        if filter_key == "skipped":
+            return (
+                st == VideoStatus.SKIPPED
+                or "skip" in low
+                or "已跳过" in low
+                or "已略過" in low
+                or "no subtitle" in low
+            )
+
+        if filter_key == "cancelled":
+            return st == VideoStatus.CANCELLED or "cancel" in low or "已取消" in low
+
+        if filter_key == "in_progress":
+            return (
+                st in (VideoStatus.WAITING, VideoStatus.DOWNLOADING, VideoStatus.PROCESSING)
+                or any(
+                    t in low for t in (
+                        "waiting", "wait (", "downloading", "processing", "saving",
+                        "embedding", "retry", "paused", "rate limit", "network wait",
+                        "server wait", "等待中", "下载中", "下載中", "处理中", "處理中",
+                        "保存中", "儲存中", "重试", "重試", "已暂停", "已暫停",
+                    )
+                )
+            )
+
+        if filter_key == "ready":
+            if is_inacc:
+                return False
+            return st == VideoStatus.READY or any(
+                t in low for t in ("ready", "就绪", "就緒", "待下载", "待下載")
+            )
+
+        return True
+
+    @classmethod
+    def _matches_duration_filter(
+        cls,
+        video: Optional[VideoItem],
+        dur_item: Optional[QTableWidgetItem],
+        filter_key: str,
+    ) -> bool:
+        """Evaluates whether a table row satisfies the selected Duration dropdown option."""
+        if not filter_key or filter_key == "all":
+            return True
+
+        is_photo = video is not None and getattr(video, "media_type", "") == MediaType.PHOTO
+        if filter_key == "photo":
+            return is_photo
+
+        sec = cls._parse_duration_seconds(video, dur_item)
+        if filter_key == "unknown":
+            return (not is_photo) and (sec is None or sec <= 0)
+
+        if sec is None or sec <= 0:
+            return False
+
+        thresholds = {
+            "under_1m": 60,
+            "under_3m": 180,
+            "under_5m": 300,
+            "under_10m": 600,
+            "under_30m": 1800,
+            "under_60m": 3600,
+        }
+        if filter_key in thresholds:
+            return sec <= thresholds[filter_key]
+        if filter_key == "over_60m":
+            return sec > 3600
+        return True
+
+    def reset_filters(self) -> None:
+        """Resets search input, status dropdown, and duration dropdown to show all rows."""
+        self.search_input.blockSignals(True)
+        self.search_input.clear()
+        self.search_input.blockSignals(False)
+        self.status_filter_combo.blockSignals(True)
+        self.status_filter_combo.setCurrentIndex(0)
+        self.status_filter_combo.blockSignals(False)
+        self.duration_filter_combo.blockSignals(True)
+        self.duration_filter_combo.setCurrentIndex(0)
+        self.duration_filter_combo.blockSignals(False)
+        self._apply_filters()
+
+    def _on_filter_changed(self, _index: int) -> None:
+        """Re-applies table filters when status or duration dropdown selection changes."""
+        self._apply_filters()
+
+    def _on_search_changed(self, _text: str) -> None:
+        """Filters table rows in real-time by video title/ID combined with active dropdowns."""
+        self._apply_filters()
+
+    def _apply_filters(self) -> None:
+        """Evaluates search query, status filter, and duration filter across all table rows."""
+        query = self.search_input.text().strip().lower()
+        status_key = self.status_filter_combo.currentData() if hasattr(self, "status_filter_combo") else "all"
+        duration_key = self.duration_filter_combo.currentData() if hasattr(self, "duration_filter_combo") else "all"
+
+        video_by_id = {v.video_id: v for v in self._videos}
         total_rows = self.table.rowCount()
 
         for row in range(total_rows):
+            chk_item = self.table.item(row, self.COL_SELECT)
+            vid_id_raw = chk_item.data(Qt.ItemDataRole.UserRole) if chk_item else None
+            video = video_by_id.get(vid_id_raw)
+
             title_item = self.table.item(row, self.COL_TITLE)
             id_item = self.table.item(row, self.COL_VIDEO_ID)
             title = title_item.text().lower() if title_item else ""
             vid_id = id_item.text().lower() if id_item else ""
 
-            if not query or query in title or query in vid_id:
-                self.table.setRowHidden(row, False)
-                visible_count += 1
-            else:
-                self.table.setRowHidden(row, True)
+            matches_query = (not query) or (query in title) or (query in vid_id)
+
+            status_item = self.table.item(row, self.COL_STATUS)
+            raw_status = (
+                (status_item.data(Qt.ItemDataRole.UserRole) if status_item else None)
+                or (video.status if video is not None else "")
+                or (status_item.text() if status_item else "")
+            )
+            matches_status = self._matches_status_filter(video, str(raw_status), str(status_key or "all"))
+
+            dur_item = self.table.item(row, self.COL_DURATION)
+            matches_duration = self._matches_duration_filter(video, dur_item, str(duration_key or "all"))
+
+            self.table.setRowHidden(row, not (matches_query and matches_status and matches_duration))
+
+        if hasattr(self, "reset_filters_btn"):
+            self.reset_filters_btn.setVisible(self._has_active_filters())
 
         self._update_counts()
 
@@ -985,8 +1297,7 @@ class VideoTableWidget(QWidget):
             if item and item.checkState() == Qt.CheckState.Checked:
                 selected += 1
 
-        query = self.search_input.text().strip()
-        if query and total > 0:
+        if self._has_active_filters() and total > 0:
             self.found_label.setText(tr("videos_found_filter_fmt", visible=f"{visible:,}", total=f"{total:,}"))
         elif total == 1:
             self.found_label.setText(tr("one_video_found"))
@@ -1034,6 +1345,27 @@ class VideoTableWidget(QWidget):
         if getattr(self, "_is_mac", False):
             placeholder = placeholder.replace("🔍 ", "").strip()
         self.search_input.setPlaceholderText(placeholder)
+
+        # Filter dropdowns & reset button
+        if hasattr(self, "filter_label"):
+            self.filter_label.setText(tr("filter_label"))
+        if hasattr(self, "reset_filters_btn"):
+            self.reset_filters_btn.setText(tr("filter_reset"))
+            self.reset_filters_btn.setToolTip(tr("filter_reset_tooltip"))
+        if hasattr(self, "status_filter_combo"):
+            self.status_filter_combo.setToolTip(tr("filter_status_tooltip"))
+            status_map = dict(self.STATUS_FILTER_OPTIONS)
+            for i in range(self.status_filter_combo.count()):
+                key = self.status_filter_combo.itemData(i)
+                if key in status_map:
+                    self.status_filter_combo.setItemText(i, tr(status_map[key]))
+        if hasattr(self, "duration_filter_combo"):
+            self.duration_filter_combo.setToolTip(tr("filter_duration_tooltip"))
+            dur_map = dict(self.DURATION_FILTER_OPTIONS)
+            for i in range(self.duration_filter_combo.count()):
+                key = self.duration_filter_combo.itemData(i)
+                if key in dur_map:
+                    self.duration_filter_combo.setItemText(i, tr(dur_map[key]))
 
         # Empty state
         self.empty_title.setText(tr("empty_title"))

@@ -66,6 +66,8 @@ target/
 *.iso
 *.dmg
 *.pkg
+*.app/
+*.dSYM/
 *.deb
 *.rpm
 
@@ -144,6 +146,7 @@ ChannelHarvest.icns
 # Subtitles, descriptions, metadata & chapters from test/local runs
 *.srt
 *.vtt
+*.lrc
 *.description
 *.metadata.txt
 *.chapters.txt
@@ -153,6 +156,7 @@ downloads/
 download/
 output/
 test_downloads/
+C:/
 media/
 videos/
 audio/

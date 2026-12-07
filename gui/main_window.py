@@ -29,6 +29,7 @@ from PySide6.QtCore import Qt, QSize, QByteArray, QTimer, Signal
 from PySide6.QtGui import (
     QFont,
     QCloseEvent,
+    QShowEvent,
     QIcon,
     QPixmap,
     QPainter,
@@ -79,9 +80,16 @@ from core.models import (
     ThumbnailFormat,
 )
 from core.settings import SettingsManager
-from core.paths import get_archive_file, get_logo_file, get_app_icon_file, sanitize_path_component
+from core.paths import (
+    get_archive_file,
+    get_logo_file,
+    get_app_icon_file,
+    get_settings_file,
+    sanitize_path_component,
+)
 from core.i18n import I18nManager, tr
 from core.platform import PlatformDetector, PlatformRegistry
+from core.os_compat import is_macos
 from downloader.ytdlp_engine import ChannelScanWorker, YtDlpEngine
 from downloader.download_manager import DownloadManager
 from downloader.subtitle_manager import SubtitleDetectionWorker
@@ -279,6 +287,7 @@ class MainWindow(QMainWindow):
         self._queue_skipped: int = 0
         self._queue_failed: int = 0
         self._current_video_pct: float = 0.0
+        self._max_overall_pct: float = 0.0
         self.taskbar_progress = TaskbarProgressManager(self)
 
         # Register theme listener to dynamically update icons on theme switch
@@ -294,6 +303,10 @@ class MainWindow(QMainWindow):
         default_w = 1200
         default_h = 960
 
+        self._pending_mac_initial_maximize = bool(
+            is_macos() and not self.settings_manager.get("mac_first_launch_maximized", False)
+        )
+
         saved_w = self.settings_manager.get("window_width", default_w)
         saved_h = self.settings_manager.get("window_height", default_h)
 
@@ -307,12 +320,16 @@ class MainWindow(QMainWindow):
         screen = QApplication.primaryScreen()
         if screen is not None:
             avail = screen.availableGeometry()
-            saved_w = min(saved_w, avail.width() - 40)
-            saved_h = min(saved_h, avail.height() - 60)
-            # Center window on screen for a balanced desktop presentation
-            x = avail.x() + (avail.width() - saved_w) // 2
-            y = avail.y() + (avail.height() - saved_h) // 2
-            self.setGeometry(x, y, saved_w, saved_h)
+            if self._pending_mac_initial_maximize:
+                # Start filling the screen's usable area in windowed mode (not macOS full-screen Space)
+                self.setGeometry(avail)
+            else:
+                saved_w = min(saved_w, avail.width() - 40)
+                saved_h = min(saved_h, avail.height() - 60)
+                # Center window on screen for a balanced desktop presentation
+                x = avail.x() + (avail.width() - saved_w) // 2
+                y = avail.y() + (avail.height() - saved_h) // 2
+                self.setGeometry(x, y, saved_w, saved_h)
         else:
             self.resize(saved_w, saved_h)
         # Flexible minimum size allowing free resizing on any display (including 1366x768 or 1080p @ 125% DPI)
@@ -328,7 +345,6 @@ class MainWindow(QMainWindow):
 
         self._loading_settings = True
         # System Tray Icon for native Windows notifications (not shown in macOS menu bar)
-        from core.os_compat import is_macos
         self.tray_icon = None
         if not is_macos() and QSystemTrayIcon.isSystemTrayAvailable():
             try:
@@ -1545,7 +1561,8 @@ class MainWindow(QMainWindow):
     def _load_saved_settings(self) -> None:
         """Populates UI controls with saved settings from SettingsManager."""
         self.url_input.setText(self.settings_manager.get("last_channel_url", ""))
-        self.folder_input.setText(self.settings_manager.get("download_folder", str(Path.home() / "Downloads" / "Channel Harvest")))
+        from core.paths import get_default_download_dir
+        self.folder_input.setText(self.settings_manager.get("download_folder", str(get_default_download_dir())))
 
         def _set_combo(combo: QComboBox, val: str):
             idx = combo.findData(val)
@@ -2644,6 +2661,7 @@ class MainWindow(QMainWindow):
             tiktok_custom_cookie_file=self.settings_manager.get("tiktok_custom_cookie_file", ""),
             all_auth_method=self.settings_manager.get("all_auth_method", "none"),
             all_custom_cookie_file=self.settings_manager.get("all_custom_cookie_file", ""),
+            request_pacing_mode=self.settings_manager.get("request_pacing_mode", "auto"),
         )
 
     def _on_download_clicked(self) -> None:
@@ -2791,6 +2809,7 @@ class MainWindow(QMainWindow):
             tiktok_custom_cookie_file=self.settings_manager.get("tiktok_custom_cookie_file", ""),
             all_auth_method=self.settings_manager.get("all_auth_method", "none"),
             all_custom_cookie_file=self.settings_manager.get("all_custom_cookie_file", ""),
+            request_pacing_mode=self.settings_manager.get("request_pacing_mode", "auto"),
         )
 
         # Check FFmpeg requirement warning
@@ -2836,6 +2855,7 @@ class MainWindow(QMainWindow):
         self._download_manager.queue_finished.connect(self._on_queue_finished)
         self._download_manager.log_message.connect(self.log)
         self._download_manager.error_occurred.connect(self._on_download_error)
+        self._download_manager.rate_limit_paused.connect(self._on_rate_limit_paused)
         self._download_manager.finished.connect(self._on_download_worker_finished)
 
         self._set_ui_state("downloading")
@@ -2879,6 +2899,7 @@ class MainWindow(QMainWindow):
         self._queue_skipped = 0
         self._queue_failed = 0
         self._current_video_pct = 0.0
+        self._max_overall_pct = 0.0
         self.current_progress_bar.setValue(0)
         self.overall_progress_bar.setValue(0)
         self.taskbar_progress.set_progress(0, 100)
@@ -2907,17 +2928,27 @@ class MainWindow(QMainWindow):
         eta: str,
     ) -> None:
         """Updates real-time progress widgets."""
-        self._current_video_pct = percent
-        self.current_progress_bar.setValue(int(percent))
+        clamped_pct = min(100.0, max(0.0, float(percent)))
+        self._current_video_pct = clamped_pct
+        self.current_progress_bar.setValue(int(clamped_pct))
         self.item_stats_label.setText(f"{downloaded_str} / {total_str}")
         self.speed_label.setText(tr("speed_fmt", speed=speed))
         self.eta_label.setText(tr("eta_fmt", eta=eta))
 
-        # Real-time taskbar feedback
+        # Smooth, monotonic queue-level progress across all items & assets
         if hasattr(self, "_queue_total") and self._queue_total > 0:
             finished = self._queue_completed + self._queue_skipped + self._queue_failed
-            smooth_overall_pct = min(100.0, max(0.0, ((finished + (percent / 100.0)) / self._queue_total) * 100.0))
+            if finished >= self._queue_total:
+                smooth_overall_pct = 100.0
+            else:
+                raw_overall_pct = ((finished + (clamped_pct / 100.0)) / self._queue_total) * 100.0
+                smooth_overall_pct = min(100.0, max(getattr(self, "_max_overall_pct", 0.0), raw_overall_pct))
+            self._max_overall_pct = smooth_overall_pct
+            self.overall_progress_bar.setValue(int(smooth_overall_pct))
             self.taskbar_progress.set_progress(int(smooth_overall_pct * 10), 1000)
+            self.queue_label.setText(
+                f"{tr('overall_progress_fmt', completed=self._queue_completed + self._queue_skipped, total=self._queue_total)} ({smooth_overall_pct:.0f}%)"
+            )
 
     def _on_video_status_changed(self, video_id: str, status: str, error_msg: str) -> None:
         """Updates the status column in the video table."""
@@ -2937,9 +2968,11 @@ class MainWindow(QMainWindow):
         self._queue_failed = failed
         total = completed + skipped + failed + remaining
         self._queue_total = total
-        self.overall_progress_bar.setValue(int(overall_pct))
-        self.taskbar_progress.set_progress(int(overall_pct * 10), 1000)
-        self.queue_label.setText(f"{tr('overall_progress_fmt', completed=completed + skipped, total=total)} ({overall_pct:.0f}%)")
+        clamped_overall = min(100.0, max(getattr(self, "_max_overall_pct", 0.0), float(overall_pct)))
+        self._max_overall_pct = clamped_overall
+        self.overall_progress_bar.setValue(int(clamped_overall))
+        self.taskbar_progress.set_progress(int(clamped_overall * 10), 1000)
+        self.queue_label.setText(f"{tr('overall_progress_fmt', completed=completed + skipped, total=total)} ({clamped_overall:.0f}%)")
         self.queue_stats_label.setText(
             tr("queue_stats_fmt", completed=completed, skipped=skipped, failed=failed, remaining=remaining)
         )
@@ -2963,7 +2996,8 @@ class MainWindow(QMainWindow):
 
         if not folder:
             raw_folder = self.folder_input.text().strip(' "\'')
-            base_folder = Path(raw_folder) if raw_folder else (Path.home() / "Downloads" / "Channel Harvest")
+            from core.paths import get_default_download_dir
+            base_folder = Path(raw_folder) if raw_folder else get_default_download_dir()
             if self.channel_folder_cb.isChecked() and self._current_channel_title:
                 clean_ch = sanitize_path_component(self._current_channel_title, max_length=80, fallback="channel")
                 candidate = base_folder / clean_ch
@@ -2972,6 +3006,7 @@ class MainWindow(QMainWindow):
                 folder = str(base_folder)
 
         if not is_canc and total > 0 and (completed + skipped + failed) >= total:
+            self._max_overall_pct = 100.0
             self.overall_progress_bar.setValue(100)
 
         stats = self._download_manager.get_queue_statistics() if self._download_manager else {}
@@ -3065,6 +3100,14 @@ class MainWindow(QMainWindow):
 
     def _on_download_error(self, title: str, message: str) -> None:
         """Displays an error dialog from the download manager and records diagnostics."""
+        ErrorTracker.record_error(message)
+        QMessageBox.warning(self, title, message)
+
+    def _on_rate_limit_paused(self, title: str, message: str) -> None:
+        """Transitions UI to paused state and notifies user when rate-limit circuit breaker trips."""
+        self._set_ui_state("paused")
+        self.taskbar_progress.pause()
+        self.status_bar.showMessage(tr("status_rate_limit_paused"))
         ErrorTracker.record_error(message)
         QMessageBox.warning(self, title, message)
 
@@ -3680,8 +3723,44 @@ class MainWindow(QMainWindow):
         # Clean up taskbar progress
         self.taskbar_progress.clear()
 
-        # Save window geometry
-        self.settings_manager.set("window_width", self.width())
-        self.settings_manager.set("window_height", self.height())
-        self._on_setting_changed()
+        # Save window geometry (avoid clobbering user's real settings during unisolated unit tests)
+        if self._should_persist_window_state():
+            self.settings_manager.set("window_width", self.width())
+            self.settings_manager.set("window_height", self.height())
+            self._on_setting_changed()
         event.accept()
+
+    def _should_persist_window_state(self) -> bool:
+        """Avoid mutating the user's real settings.json when running unisolated unit tests."""
+        if "unittest" not in sys.modules:
+            return True
+        try:
+            return Path(self.settings_manager._settings_path).resolve() != get_settings_file().resolve()
+        except Exception:
+            return False
+
+    def apply_mac_initial_maximize(self) -> None:
+        """Show the window maximized (windowed zoom, not native macOS full-screen Space) on first launch."""
+        if not self._pending_mac_initial_maximize:
+            self.show()
+            return
+        self._pending_mac_initial_maximize = False
+        if self._should_persist_window_state():
+            self.settings_manager.set("mac_first_launch_maximized", True)
+            self.settings_manager.save()
+        if not self.isFullScreen():
+            self.showMaximized()
+        else:
+            self.show()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if self._pending_mac_initial_maximize:
+            self._pending_mac_initial_maximize = False
+            if self._should_persist_window_state():
+                self.settings_manager.set("mac_first_launch_maximized", True)
+                self.settings_manager.save()
+            QTimer.singleShot(
+                0,
+                lambda: self.showMaximized() if not self.isFullScreen() else None,
+            )

@@ -274,10 +274,7 @@ class TestDownloadProgressScaling(unittest.TestCase):
 
         app = QApplication.instance() or QApplication(sys.argv)
         win = MainWindow()
-        win._queue_total = 2
-        win._queue_completed = 0
-        win._queue_skipped = 0
-        win._queue_failed = 0
+        win._on_queue_started(total=2)
 
         # Simulate 80% progress when media finishes (with remaining assets pending)
         win._on_video_progress(
@@ -293,10 +290,10 @@ class TestDownloadProgressScaling(unittest.TestCase):
         self.assertEqual(win.item_stats_label.text(), "40.0 MB / 50.0 MB")
         self.assertIn("5.0 MB/s", win.speed_label.text())
         self.assertIn("00:02", win.eta_label.text())
-        # Overall progress bar remains independent from individual video ticks (still 0 completed)
-        self.assertEqual(win.overall_progress_bar.value(), 0)
+        # Smooth overall progress advances monotonically: (0 + 0.80) / 2 = 40%
+        self.assertEqual(win.overall_progress_bar.value(), 40)
 
-        # Simulate 90% when thumbnail finishes
+        # Simulate 90% when thumbnail finishes -> overall 45%
         win._on_video_progress(
             video_id="v1",
             percent=90.0,
@@ -306,8 +303,9 @@ class TestDownloadProgressScaling(unittest.TestCase):
             eta="00:00",
         )
         self.assertEqual(win.current_progress_bar.value(), 90)
+        self.assertEqual(win.overall_progress_bar.value(), 45)
 
-        # Simulate 100% when metadata finishes (v1 completely finished)
+        # Simulate 100% when metadata finishes (v1 completely finished) -> overall 50%
         win._on_video_progress(
             video_id="v1",
             percent=100.0,
@@ -317,6 +315,7 @@ class TestDownloadProgressScaling(unittest.TestCase):
             eta="00:00",
         )
         self.assertEqual(win.current_progress_bar.value(), 100)
+        self.assertEqual(win.overall_progress_bar.value(), 50)
 
         # Overall progress signal for item 1 completion (1/2 = 50%)
         win._on_overall_progress(
@@ -328,6 +327,12 @@ class TestDownloadProgressScaling(unittest.TestCase):
         )
         self.assertEqual(win.overall_progress_bar.value(), 50)
         self.assertIn("1 / 2 completed", win.queue_label.text())
+
+        # Item 2 starts at 0%: current resets to 0, overall stays monotonically at 50% (never drops to 0)
+        win._on_video_started("v2", "Video 2", 2, 2)
+        win._on_video_progress("v2", 0.0, "0 MB", "50.0 MB", "5.0 MB/s", "00:10")
+        self.assertEqual(win.current_progress_bar.value(), 0)
+        self.assertEqual(win.overall_progress_bar.value(), 50)
 
     def test_11_cancellation_during_asset_stages_halts_cleanly(self):
         """Cancelling the queue during asset stages halts execution without reaching 100%."""
@@ -447,6 +452,34 @@ class TestDownloadProgressScaling(unittest.TestCase):
         self.assertAlmostEqual(pcts[-1], 100.0)
         self.assertIn("Embedding Cover & Metadata", emitted_status)
         self.assertEqual(emitted_status[-1], VideoStatus.COMPLETED)
+
+    def test_13_pre_download_postprocessors_do_not_jump_progress_before_download(self):
+        """
+        Pre-download postprocessors (TitleSanitizer, MovCompatibility) run before media bytes
+        start downloading and must NOT emit 92%/98% completion updates, whereas real
+        post-download FFmpeg steps (Merger, ExtractAudio) still advance progress to 92%/98%.
+        """
+        from downloader.ytdlp_engine import YtDlpEngine
+
+        events = []
+        pp_hook = YtDlpEngine._create_postprocessor_hook(
+            cancel_check=None,
+            progress_callback=events.append,
+            scale_start=0.0,
+            scale_factor=1.0,
+            step_label="Video",
+        )
+
+        # Pre-download postprocessors must be completely ignored for progress
+        for pre_pp in ("TitleSanitizer", "MovCompatibility"):
+            pp_hook({"status": "started", "postprocessor": pre_pp})
+            pp_hook({"status": "finished", "postprocessor": pre_pp})
+        self.assertEqual(events, [])
+
+        # Post-download FFmpeg merger must advance progress smoothly within post-processing tail
+        pp_hook({"status": "started", "postprocessor": "Merger"})
+        pp_hook({"status": "finished", "postprocessor": "Merger"})
+        self.assertEqual([e["percent"] for e in events], [92.0, 98.0])
 
 
 if __name__ == "__main__":

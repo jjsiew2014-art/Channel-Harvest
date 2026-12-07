@@ -16,7 +16,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from core.paths import get_settings_file
+from core.paths import get_settings_file, get_default_download_dir
 
 
 class SettingsManager:
@@ -27,7 +27,7 @@ class SettingsManager:
     # Safe default values for beginner users
     DEFAULT_SETTINGS: Dict[str, Any] = {
         "download_mode": "Video Only",
-        "download_folder": str(Path.home() / "Downloads" / "Channel Harvest"),
+        "download_folder": str(get_default_download_dir()),
         "format": "MOV",
         "quality": "1080p",
         "bitrate": "Best Available",
@@ -65,6 +65,7 @@ class SettingsManager:
         "unique_folder_name": "",
         "window_width": 1200,
         "window_height": 960,
+        "mac_first_launch_maximized": False,
         "last_channel_url": "",
         "theme": "System",
         "language": "en",
@@ -109,6 +110,7 @@ class SettingsManager:
         "clear_media_table_after_download": False,
         "clear_custom_folder_name_after_download": False,
         "auto_scan_on_paste": False,
+        "request_pacing_mode": "auto",
         "last_ytdlp_update_check": 0.0,
         "last_runtime_update_check": 0.0,
     }

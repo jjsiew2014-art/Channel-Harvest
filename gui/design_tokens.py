@@ -711,6 +711,26 @@ QComboBox QAbstractItemView::item:disabled {{
     background-color: transparent;
 }}
 
+QComboBox#tableFilterCombo {{
+    background-color: {c.surface_secondary};
+    border: 1px solid {c.separator};
+    border-radius: {r.md}px;
+    padding: 2px 22px 2px 9px;
+    font-size: {ty.secondary}px;
+    font-weight: 500;
+    color: {c.text_primary};
+    min-height: 20px;
+}}
+
+QComboBox#tableFilterCombo:hover {{
+    background-color: {c.surface_elevated};
+    border-color: {c.text_tertiary};
+}}
+
+QComboBox#tableFilterCombo:focus {{
+    border: 1.5px solid {c.accent};
+}}
+
 /* ============================================================================
    Buttons — Restrained Primary & Secondary Hierarchy
    ============================================================================ */

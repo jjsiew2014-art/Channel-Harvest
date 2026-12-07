@@ -60,12 +60,12 @@ class TestMacBuildAndCI(unittest.TestCase):
     def test_generate_checksums_mac(self):
         with tempfile.TemporaryDirectory() as td:
             rel_dir = Path(td)
-            dmg = rel_dir / "ChannelHarvest-v1.4.3-macOS-arm64.dmg"
+            dmg = rel_dir / "ChannelHarvest-mac-arm64-v1.4.4.dmg"
             dmg.write_bytes(b"fake-dmg-payload")
             csum = build_mac.generate_checksums(rel_dir)
             self.assertTrue(csum.is_file())
             txt = csum.read_text(encoding="utf-8")
-            self.assertIn("ChannelHarvest-v1.4.3-macOS-arm64.dmg", txt)
+            self.assertIn("ChannelHarvest-mac-arm64-v1.4.4.dmg", txt)
 
     def test_ci_workflow_defines_windows_and_macos_arm64_matrix(self):
         wf_path = PROJECT_ROOT / ".github" / "workflows" / "ci-release.yml"

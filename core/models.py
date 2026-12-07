@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, Dict, Any
 from core.availability import AvailabilityStatus, AvailabilityReasonCode, VideoAvailability
+from core.paths import get_default_download_dir
 
 
 # =============================================================================
@@ -377,7 +378,7 @@ class DownloadSettings:
     save_description: bool = False
     save_metadata: bool = False
     save_chapters: bool = False
-    download_folder: str = str(Path.home() / "Downloads" / "Channel Harvest")
+    download_folder: str = field(default_factory=lambda: str(get_default_download_dir()))
     create_channel_folder: bool = True
     create_individual_video_folders: bool = False
     include_video_id_in_filename: bool = False
@@ -418,6 +419,7 @@ class DownloadSettings:
     tiktok_custom_cookie_file: str = ""
     all_auth_method: str = "none"
     all_custom_cookie_file: str = ""
+    request_pacing_mode: str = "auto"
 
     def __post_init__(self):
         if self.skip_existing or self.skip_downloaded_media:

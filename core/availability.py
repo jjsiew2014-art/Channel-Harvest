@@ -341,10 +341,27 @@ class YouTubeAvailabilityDetector(PlatformAvailabilityDetector):
         auth_active: bool = False,
     ) -> VideoAvailability:
         msg = str(error_msg or "")
-        low = msg.lower()
+        low = re.sub(r"\s+", " ", msg).lower().strip()
 
         # Check for transient/temporary errors FIRST to avoid misclassifying rate limits/timeouts as deleted
-        if any(term in low for term in ("http error 429", "too many requests", "bot verification", "sign in to confirm you’re not a bot", "timed out", "timeout", "connection reset")):
+        if any(term in low for term in (
+            "http error 429",
+            "too many requests",
+            "session has been rate-limited",
+            "session has been rate limited",
+            "rate-limited by youtube",
+            "rate limited by youtube",
+            "this content isn't available, try again later",
+            "this content is not available, try again later",
+            "exceeding the rate limit",
+            "use -t sleep",
+            "bot verification",
+            "sign in to confirm you’re not a bot",
+            "sign in to confirm you're not a bot",
+            "timed out",
+            "timeout",
+            "connection reset",
+        )):
             return VideoAvailability(
                 status=AvailabilityStatus.TEMPORARY_ERROR,
                 reason_code=AvailabilityReasonCode.ERR_TEMPORARY.value,

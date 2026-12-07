@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="版本" src="https://img.shields.io/badge/version-1.4.3-6C63FF?style=flat-square"/>
+  <img alt="版本" src="https://img.shields.io/badge/version-1.4.5-6C63FF?style=flat-square"/>
   <img alt="操作系统" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20macOS%20Apple%20Silicon-blue?style=flat-square"/>
   <img alt="开源许可" src="https://img.shields.io/badge/license-MIT-22C55E?style=flat-square"/>
   <img alt="Python" src="https://img.shields.io/badge/python-3.10%2B-F59E0B?style=flat-square"/>
@@ -119,9 +119,10 @@
 
 | 软件包版本 | 文件名 | 描述 |
 | :--- | :--- | :--- |
-| **Windows 安装向导** (推荐) | `ChannelHarvest-Setup-v1.4.3.exe` | 标准向导式安装程序 (基于 Inno Setup)，自动创建桌面快捷方式并附带卸载程序 |
-| **独立便携压缩包** | `ChannelHarvest-Portable-v1.4.3.zip` | 绿色免安装版 —— 解压到任意目录直接运行 `ChannelHarvest.exe` 即可使用 |
-| **macOS Apple Silicon 镜像** | `ChannelHarvest-mac-arm64-v1.4.3.dmg` | 原生 Apple Silicon `Channel Harvest.app` 应用包（适配 macOS 原生视觉与交互设计） |
+| **Windows 安装向导** (推荐) | `ChannelHarvest-Setup-v1.4.5.exe` | 标准向导式安装程序 (基于 Inno Setup)，自动创建桌面快捷方式并附带卸载程序 |
+| **macOS Apple Silicon 镜像** | `ChannelHarvest-mac-arm64-v1.4.5.dmg` | 原生 Apple Silicon `Channel Harvest.app` 应用包（适配 macOS 原生视觉与交互设计） |
+
+> **停更通知**：自 **v1.4.4** 起，Windows Portable 便携免安装版停止更新，请统一使用 Windows Setup 安装程序（`ChannelHarvest-Setup-v1.4.5.exe`）。
 
 > **提示**：各平台发布包均已预先完整集成所必需的外部运行时二进制组件 (`ffmpeg`, `ffprobe`, `deno`, `yt-dlp`)，开箱即用，无需额外配置环境变量。
 
@@ -129,7 +130,7 @@
 
 ## 🍎 macOS 安装与 Gatekeeper 提示说明
 
-1. 打开 `ChannelHarvest-mac-arm64-v1.4.3.dmg`，将 **`Channel Harvest.app`** 拖入 **Applications（应用程序）** 文件夹。
+1. 打开 `ChannelHarvest-mac-arm64-v1.4.5.dmg`，将 **`Channel Harvest.app`** 拖入 **Applications（应用程序）** 文件夹。
 2. 由于当前 macOS 应用采用本地 Ad-hoc 签名（未经过 Apple Developer ID 公证），首次启动时 macOS Gatekeeper 可能会提示“无法验证开发者”或“已损坏”。
 3. 可在“终端”执行以下命令解除隔离属性后正常打开：
    ```bash
@@ -139,7 +140,7 @@
 
 可在 macOS 终端核验安装包 SHA-256 哈希值（对照 `SHA256SUMS-macOS.txt`）：
 ```bash
-shasum -a 256 ChannelHarvest-mac-arm64-v1.4.3.dmg
+shasum -a 256 ChannelHarvest-mac-arm64-v1.4.5.dmg
 ```
 
 ---
@@ -155,8 +156,7 @@ shasum -a 256 ChannelHarvest-mac-arm64-v1.4.3.dmg
 你可以在 Windows PowerShell 中计算所下载文件的 SHA-256 哈希值，并与官方发布的 `SHA256SUMS.txt` 进行比对核实完整性：
 
 ```powershell
-Get-FileHash ChannelHarvest-Setup-v1.4.3.exe -Algorithm SHA256
-Get-FileHash ChannelHarvest-Portable-v1.4.3.zip -Algorithm SHA256
+Get-FileHash ChannelHarvest-Setup-v1.4.5.exe -Algorithm SHA256
 ```
 
 ---
@@ -177,7 +177,7 @@ Channel Harvest/
 ├── LICENSE                        # MIT 开源许可证
 ├── README.md                      # 英文项目主文档
 ├── README_CN.md                   # 简体中文项目文档
-├── RELEASE_NOTES_v1.4.2.md        # v1.4.2 版本更新与发布说明
+├── RELEASE_NOTES_v1.4.5.md        # v1.4.5 版本更新与发布说明
 │
 ├── core/                          # 核心业务逻辑、数据模型、存储与国际化
 │   ├── __init__.py
@@ -299,9 +299,8 @@ python build.py
 2. 自动生成多尺寸应用图标并注入 Windows PE 版本元数据。
 3. 清理缓存并通过 PyInstaller 执行 onedir 冻结打包。
 4. 将 `runtime/` 工具链完整复制部署至 `dist/ChannelHarvest/` 内部。
-5. 生成便携免安装包 `release/ChannelHarvest-Portable-v1.4.3.zip`。
-6. 调用 Inno Setup 编译器生成向导安装包 `release/ChannelHarvest-Setup-v1.4.3.exe`。
-7. 计算全部发布资产的 SHA-256 校验和并写入 `release/SHA256SUMS.txt`。
+5. 调用 Inno Setup 编译器生成向导安装包 `release/ChannelHarvest-Setup-v1.4.5.exe`。
+6. 计算全部发布资产的 SHA-256 校验和并写入 `release/SHA256SUMS.txt`。
 
 ### macOS (Apple Silicon arm64) 构建与运行
 ```bash
