@@ -1,4 +1,4 @@
-# Channel Harvest (渠道收割机)
+# Channel Harvest
 
 <p align="center">
   <img src="Channel Harvest__Logo.png" alt="Channel Harvest Logo" width="120"/>
@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img alt="版本" src="https://img.shields.io/badge/version-1.4.5-6C63FF?style=flat-square"/>
+  <img alt="版本" src="https://img.shields.io/badge/version-1.4.6-6C63FF?style=flat-square"/>
   <img alt="操作系统" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20macOS%20Apple%20Silicon-blue?style=flat-square"/>
   <img alt="开源许可" src="https://img.shields.io/badge/license-MIT-22C55E?style=flat-square"/>
   <img alt="Python" src="https://img.shields.io/badge/python-3.10%2B-F59E0B?style=flat-square"/>
